@@ -365,9 +365,9 @@ test('toolbox: buttons and voice format the board; font and size are remembered'
   await page.click('.actions [data-panel=tools]');
   await page.dblclick('.line:nth-child(2) .c-red');
   await press('colorBlue');
-  assert.equal(await page.textContent('.c-blue'), 'ADH');
-  assert.equal(await page.textContent('.u'), 'מים');
-  assert.equal(await page.textContent('.b'), 'מאזן המים');
+  assert.equal(await page.textContent('.page .c-blue'), 'ADH');
+  assert.equal(await page.textContent('.page .u'), 'מים');
+  assert.equal(await page.textContent('.page .b'), 'מאזן המים');
   assert.equal((await board())[1], '\tההורמון (ADH) ← ספיגת מים');
   const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.page')).fontSize));
   const first = await size(); assert.ok(first > 30 && first < 36, String(first));
@@ -605,5 +605,28 @@ test('export: PDF pages without controls, copy keeps formatting', async () => {
   const [plain, html] = await page.evaluate(async () => { const [i] = await navigator.clipboard.read(); return Promise.all(['text/plain', 'text/html'].map(async (t) => (await i.getType(t)).text())); });
   assert.equal(plain.replace(/\r/g, ''), 'ריכוז הגלוקוז הוא 110 mg/dL\n\nלוח שני');
   assert.match(html, /font-weight:\s*(bold|700)/); assert.match(html, /color:/);
+  clean();
+});
+
+test('pen tools: color, bold, underline and size next to the sample, on a selection or on what comes next', async () => {
+  await page.click('.page'); await page.keyboard.type('הדם נכנס ללב');
+  assert.equal(await page.inputValue('#penSize'), '4');
+  await page.evaluate(() => { const t = document.querySelector('.page .line').firstChild; const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 8); const g = getSelection(); g.removeAllRanges(); g.addRange(r); });
+  await page.waitForTimeout(100);
+  await page.click('#penTools [data-color="1"]'); await page.click('#penBold'); await page.click('#penBigger');
+  assert.equal(await page.textContent('.page .c-red.b'), 'נכנס');
+  assert.equal(await page.getAttribute('#penBold', 'aria-pressed'), 'true');
+  assert.equal(await page.getAttribute('#penTools [data-color="1"]', 'aria-pressed'), 'true');
+  assert.equal(await page.inputValue('#penSize'), '5');
+  await page.fill('#penSize', '2'); await page.keyboard.press('Enter');
+  assert.equal(await page.inputValue('#penSize'), '2');
+  assert.ok(await page.$('.page .size-2'), 'size -2 is shown as a smaller class');
+  await page.click('#penUnderline'); assert.equal(await page.textContent('.page .u'), 'נכנס');
+  await page.click('.page'); await page.keyboard.press('Control+End');
+  await page.click('#penTools [data-color="2"]'); await page.click('#penSmaller');
+  await page.keyboard.type(' חדש');
+  assert.equal((await page.textContent('.page .c-blue')).trim(), 'חדש');
+  assert.equal(await page.inputValue('#penSize'), '3');
+  await page.keyboard.press('Control+z');
   clean();
 });

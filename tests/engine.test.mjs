@@ -380,3 +380,44 @@ test('display and normalize', () => {
   assert.deepEqual(runs('יוני Na+ בתא'), ['Na+']);
   assert.equal(normalize('מ״ל לדקה!'), 'מל לדקה');
 });
+
+test('table: add row below the current row, add column by several phrasings, next/previous cell by "התא"', () => {
+  const s = setup(); s.say('טבלה שתי עמודות', 'א', 'התא הבא', 'ב', 'הוסף שורה', 'ג', 'התא הבא', 'ד');
+  assert.deepEqual(text(s.doc), ['א\tב', 'ג\tד', '\t', '']);
+  s.say('התא הקודם', 'הוספת עמודה', 'ה');
+  assert.deepEqual(text(s.doc).slice(0, 3), ['א\tב\t', 'ג\tד\tה', '\t\t']);
+  assert.ok(s.ran.includes('rowAdd') && s.ran.includes('cellPrev') && s.ran.includes('columnAdd'));
+  for (const p of ['עוד עמודה', 'תוסיף עמודה', 'עמודה חדשה']) assert.equal(s.e.handleFinal(p).parts[0].id, 'columnAdd', p);
+});
+
+test('add row in the middle of a table, outside a table it adds a line', () => {
+  const s = setup(); s.say('טבלה שתי עמודות', 'א', 'התא הבא', 'ב', 'שורה הבאה', 'ג', 'התא הבא', 'ד');
+  s.doc.select({ line: 0, col: 0 }); s.say('הוסף שורה');
+  assert.deepEqual(text(s.doc).slice(0, 3), ['א\tב', '\t', 'ג\tד']);
+  const t = setup(); t.say('שלום'); t.say('הוסף שורה', 'עולם'); assert.deepEqual(text(t.doc), ['שלום', 'עולם']);
+});
+
+test('numbering: starts, continues on new line, insertion in the middle renumbers, empty item ends it', () => {
+  const s = setup(); s.say('התחל מספור', 'א', 'שורה חדשה', 'ב', 'שורה חדשה', 'ג');
+  assert.deepEqual(text(s.doc), ['1. א', '2. ב', '3. ג']);
+  s.doc.select({ line: 0, col: 4 }); s.say('הוסף שורה', 'חדש');
+  assert.deepEqual(text(s.doc), ['1. א', '2. חדש', '3. ב', '4. ג']);
+  s.doc.select({ line: 3, col: 6 }); s.say('שורה חדשה', 'שורה חדשה', 'רגיל');
+  assert.deepEqual(text(s.doc), ['1. א', '2. חדש', '3. ב', '4. ג', '', 'רגיל']);
+  assert.equal(s.doc.numbering, false);
+  const t = setup(); t.say('התחל מספור', 'א', 'שורה חדשה', 'סיים מספור', 'טקסט');
+  assert.deepEqual(text(t.doc), ['1. א', 'טקסט']);
+  const u = setup(); u.say('התחל מספור', 'א', 'שורה חדשה', 'ב', 'שורה חדשה', 'ג');
+  u.doc.select({ line: 1, col: 0 }); u.doc.erase('char', -1); u.doc.erase('char', -1); u.doc.erase('char', -1); u.doc.erase('char', -1);
+  u.doc.select({ line: 0, col: 2 }); u.say('מספר מחדש');
+  assert.equal(text(u.doc).every((x, i) => !/^\d+\. /.test(x) || x.startsWith(`${i + 1}. `)), true);
+});
+
+test('font size: bigger/smaller by "פונט", by word, exact value, shown format follows the selection', () => {
+  const s = setup(); s.say('הגדל פונט', 'הגדל פונט', 'שלום'); assert.equal(sizeStep(s.doc.format), 2);
+  s.say('הקטן מילה'); assert.equal(sizeStep(s.doc.lines[0].fmt.at(-1)), 1);
+  s.doc.select({ line: 0, col: 0 }, { line: 0, col: 2 }); assert.equal(sizeStep(s.doc.format), 1);
+  s.doc.style({ setSize: -2 }); assert.equal(sizeStep(s.doc.lines[0].fmt[0]), -2); assert.equal(sizeStep(s.doc.lines[0].fmt.at(-1)), 1);
+  s.doc.select({ line: 0, col: 4 }); s.doc.style({ setSize: 3 }); assert.equal(sizeStep(s.doc.pen), 3);
+  for (const p of ['הגדל פונט', 'הקטן פונט', 'הגדל מילה', 'הקטן מילה', 'הגדל שורה', 'הקטן שורה', 'כתב גדול יותר']) assert.ok(s.e.handleFinal(p).parts[0].id, p);
+});

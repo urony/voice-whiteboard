@@ -1,5 +1,5 @@
 import { commandById } from './commands.js';
-import { FONT, createBoardDoc, parseLines } from './board-doc.js';
+import { BOLD, COLOR, FONT, UNDERLINE, createBoardDoc, parseLines, sizeStep } from './board-doc.js';
 import { createBoardView } from './board-view.js';
 import { createEngine } from './engine.js';
 import { createRecognizer } from './recognizer.js';
@@ -134,6 +134,10 @@ const operations = {
   prevCell: () => (doc().prevCell() ? {} : OUTSIDE),
   endBox: () => (doc().endBox() ? {} : OUTSIDE),
   addColumn: () => (doc().addColumn() ? {} : { failed: doc().box === 't' ? 'זה מספר העמודות המרבי' : OUTSIDE.failed, asText: doc().box !== 't' }),
+  addRow: () => (doc().addRow() ? {} : { failed: OUTSIDE.failed }),
+  startNumbering: () => (doc().startNumbering() ? {} : { failed: 'אי אפשר להתחיל מספור בתוך טבלה או תרשים' }),
+  endNumbering: () => (doc().endNumbering() ? {} : { failed: 'המספור לא היה פתוח' }),
+  renumber: () => (doc().renumber() ? {} : { failed: 'הסמן אינו בשורה ממוספרת' }),
   deleteColumn: () => (doc().deleteColumn() ? {} : { failed: OUTSIDE.failed }),
   deleteBox: () => (doc().deleteBox() ? {} : { failed: OUTSIDE.failed }),
   fixWord() {
@@ -465,7 +469,35 @@ function renderState() {
   $('power').textContent = on ? 'כיבוי האזנה' : 'הפעלת האזנה';
 }
 
-function renderPen() { $('penSample').className = fmtClass(doc().pen); }
+function renderPen() {
+  const f = doc().format;
+  $('penSample').className = fmtClass(f);
+  document.querySelectorAll('#penTools [data-color]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.color) === (f & COLOR))));
+  $('penBold').setAttribute('aria-pressed', String(Boolean(f & BOLD)));
+  $('penUnderline').setAttribute('aria-pressed', String(Boolean(f & UNDERLINE)));
+  if (document.activeElement !== $('penSize')) $('penSize').value = 4 + sizeStep(f);
+}
+
+// כלי העיצוב ליד הדוגמה: פועלים על הסימון, ובלי סימון על מה שייכתב מעכשיו
+const penAct = (fn) => { fn(); view.render(); renderPen(); };
+$('penTools').addEventListener('pointerdown', (e) => { if (!e.target.closest('input')) e.preventDefault(); }); // הסימון והסמן נשארים
+$('penTools').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.color) penAct(() => doc().style({ clear: COLOR, set: Number(b.dataset.color) }));
+  else if (b.id === 'penBold') penAct(() => doc().toggle(BOLD));
+  else if (b.id === 'penUnderline') penAct(() => doc().toggle(UNDERLINE));
+  else if (b.id === 'penBigger') penAct(() => doc().style({ size: 1 }));
+  else if (b.id === 'penSmaller') penAct(() => doc().style({ size: -1 }));
+});
+$('penSize').addEventListener('change', () => {
+  const n = Math.max(1, Math.min(7, Math.round(Number($('penSize').value) || 4)));
+  penAct(() => doc().style({ setSize: n - 4 }));
+  $('penSize').value = n;
+  view.focus();
+});
+$('penSize').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('penSize').dispatchEvent(new Event('change')); } });
+document.addEventListener('selectionchange', () => { if (document.activeElement === view.page) renderPen(); });
 
 function renderInterim(text) {
   const box = $('interim');

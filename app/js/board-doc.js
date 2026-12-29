@@ -47,10 +47,12 @@ export function cells(l) {
   return l.text.split('\t').map((t) => { const c = { start: at, end: at + t.length }; at += t.length + 1; return c; });
 }
 const styled = (text, f) => make(text, Array(text.length).fill(f));
-const patchFmt = (f, { set = 0, clear = 0, size = 0 }) => {
+const patchFmt = (f, { set = 0, clear = 0, size = 0, setSize = null }) => {
   const g = (f & ~clear) | set;
+  if (setSize !== null) return withStep(g, setSize); // גודל מדויק, לפי הדרגה
   return size ? withStep(g, sizeStep(g) + size) : g;
 };
+export const MAX_STEP = 3;
 const isSpace = (c) => /\s/.test(c);
 
 export function lineRuns(line) {
@@ -83,6 +85,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
   let redo = [];
   let lastTag = null;
   let lastAt = 0;
+  let numbering = false;
 
   const endPos = () => ({ line: lines.length - 1, col: lines.at(-1).text.length });
   const setCursor = (p) => { sel = { anchor: { ...p }, focus: { ...p } }; };
@@ -194,6 +197,26 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
     setCursor({ line: first, col: 0 });
   }
 
+  /* מספור: "1. ", "2. " כטקסט רגיל בתחילת שורה. הוספה באמצע ממספרת מחדש את ההמשך. */
+  const NUM = /^(\d+)\. /;
+  const numOf = (l) => (l && !l.box ? Number(NUM.exec(l.text)?.[1] ?? 0) : 0);
+  const prefixLen = (l) => NUM.exec(l.text)?.[0].length ?? 0;
+  // נותן לשורה את המספר n (מוסיף או מחליף את הקידומת), והעיצוב של הקידומת כעיצוב התו הראשון
+  function setNumber(i, n) {
+    const l = lines[i];
+    const f = (l.fmt[0] ?? pen) & ~UNDERLINE;
+    const label = `${n}. `;
+    const old = prefixLen(l);
+    if (old && l.text.slice(0, old) === label) return old;
+    replaceLine(i, make(label + l.text.slice(old), [...Array(label.length).fill(f), ...l.fmt.slice(old)], l.indent));
+    return label.length;
+  }
+  // ממספר מחדש את הרצף הצמוד שמתחיל בשורה from, לפי המספר שבשורה שלפניה
+  function renumberFrom(from) {
+    let n = numOf(lines[from - 1]);
+    for (let i = from; i < lines.length && numOf(lines[i]); i++) setNumber(i, ++n);
+  }
+
   function restore(from, to) {
     if (!from.length) return false;
     to.push(snapshot());
@@ -263,12 +286,21 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
         const [s, e] = trim ? [ordered()[1], ordered()[1]] : ordered();
         const { indent } = lines[s.line];
         splice(s, e, [make(), make('', [], indent)]);
-        if (!trim) return;
         const n = sel.focus.line;
-        const prev = lines[n - 1];
-        const next = lines[n];
-        if (/\s$/.test(prev.text)) replaceLine(n - 1, cut(prev, 0, prev.text.trimEnd().length));
-        if (/^\s/.test(next.text)) replaceLine(n, cut(next, next.text.length - next.text.trimStart().length));
+        if (trim) {
+          const prev = lines[n - 1];
+          const next = lines[n];
+          if (/\s$/.test(prev.text)) replaceLine(n - 1, cut(prev, 0, prev.text.trimEnd().length));
+          if (/^\s/.test(next.text)) replaceLine(n, cut(next, next.text.length - next.text.trimStart().length));
+        }
+        if (!numbering) return;
+        if (/^\d+\.\s*$/.test(lines[n - 1].text)) { // שורה ממוספרת ריקה ואחריה שורה חדשה: המספור נגמר
+          replaceLine(n - 1, make('', [], lines[n - 1].indent));
+          numbering = false;
+        } else if (numOf(lines[n - 1])) {
+          setCursor({ line: n, col: setNumber(n, numOf(lines[n - 1]) + 1) });
+          renumberFrom(n + 1);
+        }
       });
     },
 
@@ -471,6 +503,64 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
         setCursor({ line, col: cells(lines[line])[Math.max(0, k - 1)].end });
         return true;
       });
+    },
+    // שורה חדשה אחרי השורה הנוכחית. בטבלה: שורת טבלה חדשה מתחתיה, ובמספור: השורה הממוספרת הבאה.
+    addRow() {
+      if (here().box === 't') {
+        return edit(() => {
+          const { line } = sel.focus;
+          swap(line, line, [lines[line], blankRow(lines[line].n)]);
+          setCursor(cellEnd(line + 1, 0));
+          return true;
+        });
+      }
+      if (here().box) return false;
+      setCursor({ line: sel.focus.line, col: here().text.length });
+      this.newLine({ trim: false });
+      return true;
+    },
+    get numbering() { return numbering; },
+    startNumbering() {
+      if (here().box) return false;
+      return edit(() => {
+        numbering = true;
+        const { line, col } = sel.focus;
+        if (numOf(lines[line])) return true;
+        const had = prefixLen(lines[line]);
+        const len = setNumber(line, numOf(lines[line - 1]) + 1);
+        setCursor({ line, col: Math.max(len, col + len - had) });
+        renumberFrom(line + 1);
+        return true;
+      });
+    },
+    endNumbering() {
+      const was = numbering;
+      numbering = false;
+      return edit(() => {
+        const { line } = sel.focus;
+        if (/^\d+\. *$/.test(lines[line].text)) { replaceLine(line, make('', [], lines[line].indent)); setCursor({ line, col: 0 }); }
+        return was;
+      });
+    },
+    // הרצף הממוספר שהסמן בו יתחיל שוב מ-1 וימשיך ברצף
+    renumber() {
+      if (!numOf(here())) return false;
+      return edit(() => {
+        let a = sel.focus.line;
+        while (a > 0 && numOf(lines[a - 1])) a--;
+        const col = sel.focus.col - prefixLen(here());
+        const first = lines[a];
+        replaceLine(a, make(first.text.replace(NUM, '0. '), first.fmt, first.indent));
+        for (let i = a, n = 0; i < lines.length && (i === a || numOf(lines[i])); i++) setNumber(i, ++n);
+        setCursor({ line: sel.focus.line, col: Math.max(0, col) + prefixLen(here()) });
+        return true;
+      });
+    },
+    // העיצוב שמוצג בכלי: של הכתב הבא, או של התו שבתחילת הסימון
+    get format() {
+      if (collapsed()) return pen;
+      const [s] = ordered();
+      return lines[s.line].fmt[s.col] ?? pen;
     },
     deleteBox() {
       if (!here().box) return false;

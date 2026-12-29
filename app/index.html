@@ -15,6 +15,19 @@
     <span class="mode-hint" id="modeHint"></span>
   </div>
   <div class="pen" id="pen" title="כך ייראה מה שייכתב עכשיו"><span id="penSample">אבג</span></div>
+  <div class="pen-tools" id="penTools" role="group" aria-label="עיצוב הכתב">
+    <button type="button" class="sw" data-color="0" title="שחור" aria-label="שחור"></button>
+    <button type="button" class="sw" data-color="1" title="אדום" aria-label="אדום"></button>
+    <button type="button" class="sw" data-color="2" title="כחול" aria-label="כחול"></button>
+    <button type="button" class="sw" data-color="3" title="ירוק" aria-label="ירוק"></button>
+    <button type="button" class="tg" id="penBold" title="בולד (Ctrl+B)" aria-label="בולד"><b>B</b></button>
+    <button type="button" class="tg" id="penUnderline" title="קו תחתון (Ctrl+U)" aria-label="קו תחתון"><span style="text-decoration:underline">U</span></button>
+    <span class="size-box" dir="ltr" title="גודל הכתב: 4 הוא הגודל הרגיל, 1 הקטן ביותר, 7 הגדול ביותר">
+      <button type="button" id="penSmaller" aria-label="הקטנת הכתב">−</button>
+      <input type="number" id="penSize" min="1" max="7" step="1" value="4" aria-label="גודל הכתב, מ-1 עד 7">
+      <button type="button" id="penBigger" aria-label="הגדלת הכתב">+</button>
+    </span>
+  </div>
   <div class="mic" id="mic" hidden>
     <div class="meter" role="img" aria-label="עוצמת המיקרופון"><div class="meter-fill" id="meterFill"></div></div>
     <bdi class="mic-name" id="micName"></bdi>
@@ -40,6 +53,7 @@
     <dl class="keys">
       <dt>F2</dt><dd>פתיחה וסגירה של כתיבה. אפשר לבחור מקש אחר בהגדרות</dd>
       <dt>PageDown, PageUp</dt><dd>הלוח הבא והקודם. כך עובד גם שלט מצגות</dd>
+      <dt>לחיצה על הטקסט, חיצים, Home, End, Delete</dt><dd>עריכה במקלדת, גם בזמן שהלוח כותב. ההכתבה נכנסת במקום שבו עומד הסמן</dd>
       <dt>Tab</dt><dd>הטור הבא, התא הבא או השלב הבא</dd>
       <dt>Ctrl + B, Ctrl + U</dt><dd>בולד, קו תחתון</dd>
       <dt>Ctrl + Z, Ctrl + Y</dt><dd>ביטול, החזרה</dd>
