@@ -1,8 +1,10 @@
 ﻿# שרת קטן שמגיש את קובצי הלוח למחשב הזה בלבד. אינו נגיש ממחשבים אחרים.
 $ErrorActionPreference = 'Stop'
-$port = 8765
+$port = if ($env:KOLBOARD_PORT) { [int]$env:KOLBOARD_PORT } else { 8765 }
 $url = "http://localhost:$port/"
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\app'))
+$data = if ($env:KOLBOARD_DATA) { $env:KOLBOARD_DATA } else { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\שיעורים')) }
+[void][IO.Directory]::CreateDirectory($data)
 $types = @{ '.html'='text/html; charset=utf-8'; '.js'='text/javascript; charset=utf-8'; '.css'='text/css; charset=utf-8'; '.ttf'='font/ttf'; '.txt'='text/plain; charset=utf-8' }
 
 function Show-Message($text) {
@@ -22,6 +24,21 @@ function Open-Board {
   $chrome = @($chrome | Where-Object { $_ -and (Test-Path $_) })[0]
   if (-not $chrome) { Show-Message 'לא נמצא Chrome במחשב הזה. צריך להתקין אותו ואז להפעיל שוב.'; exit 1 }
   Start-Process $chrome -ArgumentList '--new-window', $url
+}
+
+# שיעורים והגדרות נשמרים כקבצים בתיקייה "שיעורים", ו-OneDrive מסנכרן אותם בין המחשבים.
+function Read-DataFile($file) {
+  try { return [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8).Trim() -replace '[\r\n]+', ' ' } catch { return '' }
+}
+function Write-DataFile($file, [byte[]]$bytes) {
+  $tmp = "$file.tmp"
+  for ($try = 1; ; $try++) {                  # OneDrive עלול לנעול את הקובץ לרגע
+    try {
+      [IO.File]::WriteAllBytes($tmp, $bytes)
+      if ([IO.File]::Exists($file)) { [IO.File]::Replace($tmp, $file, [NullString]::Value) } else { [IO.File]::Move($tmp, $file) }
+      return
+    } catch { if ($try -ge 4) { throw }; Start-Sleep -Milliseconds 150 }
+  }
 }
 
 if (Test-Running) { Open-Board; exit 0 }
@@ -48,6 +65,26 @@ while ($idle -lt 600) {                       # עשר דקות בלי לוח פ
     if ($path -eq '/ping') {
       $bytes = [Text.Encoding]::ASCII.GetBytes('kol-board')
       $res.ContentType = 'text/plain'
+    } elseif ($path.StartsWith('/data/')) {
+      # רק הלוח עצמו רשאי לקרוא ולכתוב: אתר אחר אינו יכול לשלוח את הכותרת הזו
+      $req = $ctx.Request
+      $res.ContentType = 'text/plain; charset=utf-8'
+      $bytes = [byte[]]@()
+      $name = $path.Substring(6)
+      if ($req.Headers['X-Kol-Board'] -ne '1' -or ($req.Headers['Origin'] -and "$($req.Headers['Origin'])/" -ne $url)) {
+        $res.StatusCode = 403
+      } elseif ($req.HttpMethod -eq 'GET' -and $name -eq 'lessons') {
+        $all = Get-ChildItem -LiteralPath $data -Filter 'lesson-*.json' -File | ForEach-Object { Read-DataFile $_.FullName }
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($all -join "`n"))
+      } elseif ($req.HttpMethod -eq 'GET' -and $name -eq 'settings') {
+        $bytes = [Text.Encoding]::UTF8.GetBytes((Read-DataFile (Join-Path $data 'settings.json')))
+      } elseif ($req.HttpMethod -eq 'PUT' -and $name -cmatch '^(settings|lesson-[a-z0-9-]{1,60})$' -and $req.ContentLength64 -gt 0 -and $req.ContentLength64 -le 5MB) {
+        $body = New-Object IO.MemoryStream
+        $req.InputStream.CopyTo($body)
+        Write-DataFile (Join-Path $data "$name.json") $body.ToArray()
+      } else {
+        $res.StatusCode = 400
+      }
     } else {
       if ($path -eq '/') { $path = '/index.html' }
       $file = [IO.Path]::GetFullPath((Join-Path $root $path.TrimStart('/')))
@@ -62,6 +99,6 @@ while ($idle -lt 600) {                       # עשר דקות בלי לוח פ
     }
     $res.ContentLength64 = $bytes.Length
     $res.OutputStream.Write($bytes, 0, $bytes.Length)
-  } catch { } finally { try { $res.Close() } catch { } }
+  } catch { try { $res.StatusCode = 500 } catch { } } finally { try { $res.Close() } catch { } }
 }
 $listener.Stop()

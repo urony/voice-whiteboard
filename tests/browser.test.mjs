@@ -1,22 +1,49 @@
-// בדיקת הלוח ב-Chrome עם שירות זיהוי מדומה. דורש שהלוח יהיה פעיל (http://localhost:8765).
+// בדיקת הלוח ב-Chrome עם שירות זיהוי מדומה. מפעיל שרת נפרד עם תיקייה זמנית, ואינו נוגע בשיעורים האמיתיים.
 import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 const { chromium } = createRequire('C:/Users/Uri/claude-tools/playwright/package.json')('playwright');
 
-const URL_ = 'http://localhost:8765/';
+const PORT = 20000 + (process.pid % 20000);
+const URL_ = `http://localhost:${PORT}/`;
+const DATA = mkdtempSync(join(tmpdir(), 'kolboard-'));
+const files = () => readdirSync(DATA).filter((f) => /^lesson-.*json$/.test(f)).map((f) => JSON.parse(readFileSync(join(DATA, f), 'utf8')));
+let server;
+function startServer() {
+  server = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(new URL('../tools/serve.ps1', import.meta.url))],
+    { env: { ...process.env, KOLBOARD_PORT: String(PORT), KOLBOARD_DATA: DATA, KOLBOARD_NO_BROWSER: '1' }, stdio: 'ignore' });
+  return waitServer();
+}
+async function waitServer() {
+  for (let i = 0; i < 100; i++) {
+    try { if ((await fetch(`${URL_}ping`)).ok) return; } catch { /* עוד לא עלה */ }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error('server did not start');
+}
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 let browser, ctx, page, errors, external;
 
 before(async () => {
+  await startServer();
   browser = await chromium.launch({ channel: 'chrome', args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 });
-after(() => browser.close());
+after(async () => { await browser.close(); server.kill(); rmSync(DATA, { recursive: true, force: true }); });
 beforeEach(async () => {
-  ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, permissions: ['microphone'] });
-  page = await ctx.newPage();
+  for (const f of readdirSync(DATA)) rmSync(join(DATA, f));
+  ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, permissions: ['microphone', 'clipboard-read', 'clipboard-write'] });
+  page = await newPage();
+  await page.goto(URL_);
+});
+async function newPage() {
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(5000);
   errors = []; external = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -51,9 +78,13 @@ beforeEach(async () => {
     window.rec = () => window.recs.at(-1);
     window.say = (t) => window.rec().emit(t, true);
   });
-  await page.goto(URL_);
+  return page;
+}
+afterEach(async () => {
+  for (const p of ctx.pages()) await p.goto('about:blank').catch(() => {}); // השמירה האחרונה נשלחת ביציאה מהדף
+  await new Promise((r) => setTimeout(r, 250));
+  await ctx.close();
 });
-afterEach(async () => { await ctx.close(); });
 
 const state = () => page.evaluate(() => document.body.dataset.state);
 const until = (s, timeout = 5000) => page.waitForFunction((x) => document.body.dataset.state === x, s, { timeout });
@@ -61,6 +92,8 @@ const say = (...ts) => page.evaluate((l) => l.forEach((t) => window.say(t)), ts)
 const board = () => page.$$eval('.line', (l) => l.map((x) => x.textContent));
 const log = () => page.evaluate(() => new Promise((r) => setTimeout(() => r(JSON.parse(localStorage.getItem('kol-board-log-v1') ?? '[]')), 1200)));
 const start = async () => { await page.click('#power'); await until('standby'); };
+const openLog = async () => { await page.click('.actions [data-panel=settings]'); await page.click('#panel-settings [data-panel=log]'); };
+const press = (id) => page.click(`[data-command=${id}]`);
 const shot = (n) => SHOTS && page.screenshot({ path: `${SHOTS}/${n}.png` });
 const clean = () => { assert.deepEqual(errors, []); assert.deepEqual(external, []); };
 
@@ -100,7 +133,7 @@ test('privacy: standby speech is logged as a word count unless test mode is on',
   let raw = JSON.stringify(await log());
   for (const s of ['סוד', 'בשוק', 'פרטית', 'זמני']) assert.ok(!raw.includes(s), s);
   assert.ok(raw.includes('3 מילים') && raw.includes('מילת הפתיחה נאמרה בתוך דיבור'));
-  await page.click('#logToggle'); await page.check('#testMode');
+  await openLog(); await page.check('#testMode');
   await until('standby');
   await page.waitForFunction(() => window.recs.length === 2 && window.rec().onstart);
   await say('דיבור בזמן בדיקה');
@@ -208,17 +241,17 @@ test('power off stops everything, restart works, no double start', async () => {
 });
 
 test('log: counters per test, download, survives reload, long text scrolls', async () => {
-  await page.click('#logToggle'); await page.click('#startTest'); await start();
+  await openLog(); await page.click('#startTest'); await start();
   for (let i = 0; i < 3; i++) await say('עגבנייה', 'קצב הסינון הכלייתי GFR הוא 90 מ״ל לדקה', 'שורה חדשה', 'אבטיח');
   await page.waitForTimeout(200);
   const counts = await page.$$eval('#counts dd', (d) => d.map((x) => x.textContent));
   assert.deepEqual(counts.slice(0, 5), ['3', '3', '3', '0', '0']);
   await say('עגבנייה');
-  for (let i = 0; i < 14; i++) await say('הכליות מסננות את הדם ומווסתות את מאזן המים והמלחים בגוף', 'שורה חדשה');
+  for (let i = 0; i < 24; i++) await say('הכליות מסננות את הדם ומווסתות את מאזן המים והמלחים בגוף', 'שורה חדשה');
   await page.evaluate(() => window.rec().emit('טקסט זמני ארוך מאוד '.repeat(12) + 'סוף', false));
   await page.waitForTimeout(100);
   await shot('5-log');
-  const seen = await page.evaluate(() => { const c = document.querySelector('.caret').getBoundingClientRect(); const b = document.querySelector('#board').getBoundingClientRect(); return c.top >= b.top && c.bottom <= b.bottom + 1; });
+  const seen = await page.evaluate(() => { const c = document.querySelector('.caret').getBoundingClientRect(); const b = document.querySelector('#board').getBoundingClientRect(); return c.height > 10 && c.top >= b.top && c.bottom <= b.bottom + 1; });
   assert.ok(seen, 'caret visible');
   const tail = await page.evaluate(() => { const s = document.querySelector('#interim span').getBoundingClientRect(); const b = document.querySelector('#interim').getBoundingClientRect(); return s.left >= b.left && s.right > b.right; });
   assert.ok(tail, 'end of long interim is visible');
@@ -228,5 +261,178 @@ test('log: counters per test, download, survives reload, long text scrolls', asy
   await page.waitForTimeout(1200);
   await page.reload();
   assert.ok((await log()).length > 20);
+  clean();
+});
+
+test('keyboard: typing, dictation at the moved cursor, undo, formatting, paste, cut, erase', async () => {
+  await page.click('.page');
+  await page.keyboard.type('הדם נכנס');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Home');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+  await start(); await say('עגבנייה', 'העשיר');
+  assert.deepEqual(await board(), ['הדם העשיר נכנס']);
+  await page.click('.page'); await page.keyboard.press('Control+End');
+  await page.keyboard.type(' לב'); await page.keyboard.press('Enter'); await page.keyboard.type('שורה');
+  assert.deepEqual(await board(), ['הדם העשיר נכנס לב', 'שורה']);
+  await page.keyboard.press('Backspace'); await page.keyboard.press('Control+Backspace'); await page.keyboard.press('Backspace');
+  assert.deepEqual(await board(), ['הדם העשיר נכנס לב']);
+  await page.keyboard.press('Control+z'); assert.equal((await board()).length, 2);
+  await page.keyboard.press('Control+y'); assert.equal((await board()).length, 1);
+  await page.keyboard.press('Control+a'); await page.keyboard.press('Control+b');
+  assert.equal(await page.textContent('.line .b'), 'הדם העשיר נכנס לב');
+  await page.keyboard.press('Control+x'); assert.deepEqual(await board(), ['']);
+  await page.keyboard.press('Control+v'); assert.deepEqual(await board(), ['הדם העשיר נכנס לב']);
+  await page.evaluate(() => navigator.clipboard.writeText('אחת\n\tשתיים'));
+  await page.keyboard.press('Enter'); await page.keyboard.press('Control+v');
+  assert.deepEqual(await board(), ['הדם העשיר נכנס לב', 'אחת', 'שתיים']);
+  assert.ok(await page.evaluate(() => parseFloat(document.querySelectorAll('.line')[2].style.paddingInlineStart) > 0));
+  await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.className), 'page');
+  clean();
+});
+
+test('caret sits at the left end of the line, also after English and on wrapped lines', async () => {
+  await start(); await say('עגבנייה');
+  for (const t of ['ההורמון ADH', 'ריכוז של 110 mg/dL', 'יוני Na+', 'הכליות מסננות את הדם '.repeat(9) + 'GFR']) {
+    await say(t);
+    const gap = await page.evaluate(() => {
+      const line = [...document.querySelectorAll('.line')].at(-1);
+      const r = document.createRange(); r.selectNodeContents(line);
+      const rects = [...r.getClientRects()]; const low = Math.max(...rects.map((b) => b.bottom));
+      const left = Math.min(...rects.filter((b) => b.bottom > low - 10).map((b) => b.left));
+      const c = document.querySelector('.caret').getBoundingClientRect();
+      return Math.abs(c.right - left) + Math.max(0, Math.abs(c.bottom - low) - 6);
+    });
+    assert.ok(gap < 6, `${t}: ${gap}`);
+    await say('שורה חדשה');
+  }
+  clean();
+});
+
+test('toolbox: buttons and voice format the board; font and size are remembered', async () => {
+  await start(); await say('עגבנייה', 'בולד', 'מאזן המים', 'כתב רגיל', 'שורה חדשה', 'טאב', 'ההורמון', 'פתח סוגריים', 'צבע אדום', 'ADH', 'כתב רגיל', 'סגור סוגריים', 'שים חץ', 'ספיגת מים', 'קו מתחת למילה');
+  await page.click('.actions [data-panel=tools]');
+  await page.dblclick('.line:nth-child(2) .c-red');
+  await press('colorBlue');
+  assert.equal(await page.textContent('.c-blue'), 'ADH');
+  assert.equal(await page.textContent('.u'), 'מים');
+  assert.equal(await page.textContent('.b'), 'מאזן המים');
+  assert.equal((await board())[1], 'ההורמון (ADH) ← ספיגת מים');
+  const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.page')).fontSize));
+  const first = await size(); assert.ok(first > 30 && first < 36, String(first));
+  await say('כתב גדול יותר', 'פונט דוד'); assert.ok(await size() > first);
+  await shot('6-tools');
+  await page.waitForTimeout(1300); await page.reload();
+  assert.ok(await size() > first);
+  assert.match(await page.evaluate(() => getComputedStyle(document.querySelector('.page')).fontFamily), /David/);
+  assert.equal((await board()).length, 2);
+  clean();
+});
+
+test('boards by voice, limits, undo stays in its board, delete board', async () => {
+  await start(); await say('עגבנייה', 'פקודה לוח חדש');
+  assert.equal(await page.textContent('#boardPlace'), 'לוח 1 מתוך 1');
+  assert.match(await page.textContent('#modeHint'), /ריק/);
+  await say('ראשון', 'פקודה לוח חדש', 'שני', 'פקודה לוח קודם');
+  assert.deepEqual(await board(), ['ראשון']);
+  await say('פקודה בטל'); assert.deepEqual(await board(), ['']);
+  await say('פקודה החזר', 'פקודה לוח הבא'); assert.deepEqual(await board(), ['שני']);
+  await say('פקודה לוח הבא'); assert.match(await page.textContent('#modeHint'), /האחרון/);
+  await say('פקודה'); assert.match(await page.textContent('#modeHint'), /איזו פקודה/);
+  await say('לוח קודם'); assert.deepEqual(await board(), ['ראשון']);
+  page.on('dialog', (d) => d.accept());
+  await page.click('.actions [data-panel=lessons]'); await page.click('#boards li:nth-child(2) button:last-child');
+  assert.equal(await page.textContent('#boardPlace'), 'לוח 1 מתוך 1');
+  clean();
+});
+
+test('saving: file on disk, restore after browser data is wiped, start screen, delete and restore', async () => {
+  assert.equal(await page.isVisible('#start'), false);
+  await page.waitForTimeout(700); assert.equal(files().length, 0);
+  await start(); await say('עגבנייה', 'צבע ירוק', 'הלב', 'פקודה לוח חדש', 'הריאות', 'פקודה שמור');
+  await page.waitForFunction(() => document.querySelector('#saveState').textContent === 'נשמר');
+  await page.click('.actions [data-panel=lessons]');
+  await page.fill('#lessonName', 'מחזור הדם'); await page.press('#lessonName', 'Enter');
+  await page.waitForTimeout(1300);
+  assert.equal(files().length, 1); assert.equal(files()[0].name, 'מחזור הדם'); assert.equal(files()[0].boards.length, 2);
+  await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+  await page.goto('about:blank'); await page.goto(URL_);
+  await page.waitForSelector('#start:not([hidden])');
+  await shot('7-start');
+  await page.click('#startList button');
+  assert.deepEqual(await board(), ['הריאות']);
+  await page.click('#boardPrev'); assert.equal(await page.textContent('.c-green'), 'הלב');
+  await page.click('.actions [data-panel=lessons]'); await page.click('#lessonNew');
+  await page.click('.page'); await page.keyboard.type('חדש'); await page.waitForTimeout(600);
+  await page.click('#lessonList li button:last-child');
+  await page.waitForTimeout(1200);
+  assert.equal(files().find((l) => l.name === 'מחזור הדם').deleted, true);
+  await page.click('#deletedBox summary'); await page.click('#deletedList button');
+  assert.equal(await page.textContent('#lessonList .open'), 'מחזור הדם');
+  await shot('8-lessons');
+  clean();
+});
+
+test('another computer: newer file wins, broken file is skipped, foreign requests refused', async () => {
+  await page.click('.page'); await page.keyboard.type('מקומי');
+  await page.waitForTimeout(1500);
+  const l = files()[0];
+  writeFileSync(join(DATA, `lesson-${l.id}.json`), JSON.stringify({ ...l, boards: [[{ r: [['מהלפטופ', 0]] }]], updatedAt: Date.now() + 5 }));
+  writeFileSync(join(DATA, 'lesson-broken.json'), '{"id": "x", ');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForFunction(() => document.querySelector('.line').textContent === 'מהלפטופ');
+  const code = (path, o) => fetch(URL_ + path, o).then((r) => r.status);
+  assert.equal(await code('data/lessons'), 403);
+  assert.equal(await code('data/lessons', { headers: { 'X-Kol-Board': '1', Origin: 'https://evil.example' } }), 403);
+  assert.equal(await code('data/lesson-..%5Cx', { method: 'PUT', body: '{}', headers: { 'X-Kol-Board': '1' } }) >= 400, true);
+  assert.equal(await code('data/other', { method: 'PUT', body: '{}', headers: { 'X-Kol-Board': '1' } }), 400);
+  assert.deepEqual(readdirSync(DATA).filter((f) => !/^(lesson-|settings)/.test(f)), []);
+  clean();
+});
+
+test('server gone: keeps working in the browser and saves to the folder when it returns', async () => {
+  await page.click('.page'); await page.keyboard.type('לפני'); await page.waitForTimeout(1300);
+  server.kill(); await new Promise((r) => setTimeout(r, 500));
+  await page.keyboard.type(' אחרי');
+  await page.waitForFunction(() => /בלבד/.test(document.querySelector('#saveState').textContent), null, { timeout: 8000 });
+  await startServer();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForFunction(() => document.querySelector('#saveState').textContent === 'נשמר', null, { timeout: 8000 });
+  assert.equal(files()[0].boards[0][0].r[0][0], 'לפני אחרי');
+  assert.deepEqual(readdirSync(DATA).filter((f) => f.endsWith('.tmp')), []);
+});
+
+test('settings: change a word, reject duplicates, dictionary', async () => {
+  await page.click('.actions [data-panel=settings]');
+  await page.fill('#word-open', 'מלפפון'); await page.press('#word-open', 'Tab');
+  await page.click('#dictAdd');
+  await page.fill('.pair:last-child input:nth-child(1)', 'נפרון'); await page.fill('.pair:last-child input:nth-child(2)', 'Nephron'); await page.press('.pair:last-child input:nth-child(2)', 'Tab');
+  await shot('9-settings');
+  await page.click('#panel-settings summary'); await page.fill('#phrase-bold', 'טאב'); await page.press('#phrase-bold', 'Tab');
+  assert.match(await page.textContent('#problems'), /רשום פעמיים/);
+  await start(); await say('עגבנייה'); assert.equal(await state(), 'standby');
+  await say('מלפפון', 'בולד', 'ה נפרון. 110 מיליגרם לדציליטר');
+  assert.deepEqual(await board(), ['ה Nephron. 110 mg/dL']); assert.equal(await page.isVisible('.line .b'), true);
+  clean();
+});
+
+test('export: PDF pages without controls, copy keeps formatting', async () => {
+  await page.evaluate(() => { window.print = () => { window.printed = document.title; }; });
+  await start(); await say('עגבנייה', 'בולד', 'ריכוז הגלוקוז הוא 110 mg/dL', 'פקודה לוח חדש', 'צבע אדום', 'לוח שני');
+  await page.click('.actions [data-panel=lessons]'); await page.click('#printLesson');
+  assert.match(await page.evaluate(() => window.printed), /^שיעור /);
+  assert.equal(await page.$$eval('#print section', (s) => s.length), 2);
+  const pdf = await page.pdf({ preferCSSPageSize: true, path: SHOTS ? `${SHOTS}/lesson.pdf` : undefined });
+  assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length, 2);
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await page.isVisible('.status'), false); assert.equal(await page.isVisible('.foot'), false);
+  await shot('10-print');
+  await page.emulateMedia({ media: 'screen' });
+  await page.evaluate(() => dispatchEvent(new Event('afterprint')));
+  await page.click('#copyLesson'); await page.waitForTimeout(200);
+  const [plain, html] = await page.evaluate(async () => { const [i] = await navigator.clipboard.read(); return Promise.all(['text/plain', 'text/html'].map(async (t) => (await i.getType(t)).text())); });
+  assert.equal(plain.replace(/\r/g, ''), 'ריכוז הגלוקוז הוא 110 mg/dL\n\nלוח שני');
+  assert.match(html, /font-weight:\s*(bold|700)/); assert.match(html, /color:/);
   clean();
 });

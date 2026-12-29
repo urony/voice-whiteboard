@@ -47,3 +47,30 @@ export function displaySegments(text) {
   if (last < text.length) out.push({ text: text.slice(last), ltr: false });
   return out;
 }
+
+// מילון ההחלפות: ביטוי שלם בלבד, הארוך ביותר קודם, והפיסוק שמסביב נשמר.
+export function applyDictionary(text, dictionary) {
+  const rules = dictionary
+    .map(({ from, to }) => ({ target: normalize(from).split(' ').filter(Boolean), to }))
+    .filter((r) => r.target.length)
+    .sort((a, b) => b.target.length - a.target.length);
+  if (!rules.length) return text;
+  const tokens = words(text);
+  const norm = tokens.map(normalize);
+  const out = [];
+  for (let i = 0; i < tokens.length;) {
+    const hit = rules.map((r) => {
+      let end = i;
+      let got = '';
+      const want = r.target.join(' ');
+      while (end < tokens.length && got.length < want.length) got = `${got} ${norm[end++]}`.trim();
+      return got === want ? { r, end } : null;
+    }).find(Boolean);
+    if (!hit) { out.push(tokens[i++]); continue; }
+    const lead = tokens[i].match(/^[([{"']*/)[0];
+    const tail = tokens[hit.end - 1].match(/[.,:;?!)\]}]*$/)[0];
+    out.push(lead + hit.r.to + tail);
+    i = hit.end;
+  }
+  return out.join(' ').trim();
+}

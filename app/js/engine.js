@@ -1,50 +1,59 @@
 // המצבים והפקודות. מקבל רק תוצאות סופיות, ומחזיר תיאור של מה שקרה.
 import { normalize, splitAtPhrase, words } from './text.js';
 
-export function createEngine({ config, doc }) {
+const PREFIX_WAIT_MS = 6000;
+
+export function createEngine({ config: initial, execute, write, now = () => performance.now() }) {
+  let config = initial;
   let state = 'off'; // off | standby | writing | fault
+  let prefixAt = -Infinity; // "פקודה" נאמרה לבדה ומחכים להמשך
 
   const matches = (text, variants) => {
     const n = normalize(text);
     return n !== '' && variants.some((v) => normalize(v) === n);
   };
-  const findCommand = (text, table) =>
-    Object.keys(table).find((id) => matches(text, table[id])) ?? null;
-  const withPrefix = Object.fromEntries(
-    Object.entries(config.prefixedCommands).map(([id, variants]) => [
-      id,
-      config.prefix.flatMap((p) => variants.map((v) => `${p} ${v}`)),
-    ]),
-  );
+  const find = (text, table) => Object.keys(table).find((id) => matches(text, table[id])) ?? null;
 
-  const run = {
-    newLine: () => { doc.newLine(); return {}; },
-    deleteLine: () => ({ removed: doc.deleteLine() }),
-  };
+  // הקידומת חובה לפקודות שמוחקות או מחליפות תצוגה, ומותרת גם לפני האחרות
+  function afterPrefix(text) {
+    const split = splitAtPhrase(text, config.prefix);
+    return split && !split.before && split.after ? split.after : null;
+  }
+  const findAny = (text) => find(text, config.prefixed) ?? find(text, config.short);
 
-  // דברים שקרוב לוודאי נאמרו כפקודה אך נכתבו כטקסט. לצורך הבדיקה בלבד.
+  // דברים שקרוב לוודאי נאמרו כפקודה אך נכתבו כטקסט. ליומן בלבד.
   function nearMiss(text) {
-    const unprefixed = findCommand(text, config.prefixedCommands);
-    if (unprefixed) return `missing-prefix:${unprefixed}`;
-    if (matches(text, config.prefix)) return 'prefix-alone';
-    for (const [id, variants] of Object.entries({ ...config.shortCommands, ...withPrefix })) {
-      if (splitAtPhrase(text, variants)) return `command-inside-text:${id}`;
+    const id = find(text, config.prefixed);
+    if (id) return `missing-prefix:${id}`;
+    for (const table of [config.prefixed, config.short]) {
+      for (const [cid, variants] of Object.entries(table)) {
+        const long = variants.filter((v) => words(v).length > 1);
+        if (splitAtPhrase(text, long)) return `command-inside-text:${cid}`;
+      }
     }
     return null;
   }
 
   function writeOrCommand(text) {
-    const id = findCommand(text, withPrefix) ?? findCommand(text, config.shortCommands);
-    if (id) return { action: 'command', id, text, ...run[id]() };
+    const waiting = now() - prefixAt < PREFIX_WAIT_MS;
+    prefixAt = -Infinity;
+    if (matches(text, config.prefix)) {
+      prefixAt = now();
+      return { action: 'prefix', text };
+    }
+    const rest = afterPrefix(text);
+    const id = (rest && findAny(rest)) ?? (waiting ? findAny(text) : null) ?? find(text, config.short);
+    if (id) return { action: 'command', id, text, ...execute(id) };
     const note = nearMiss(text);
-    return { action: 'write', text: doc.insertText(text), note };
+    return { action: 'write', heard: text, text: write(text), note };
   }
 
   return {
     get state() { return state; },
+    configure(next) { config = next; },
     ready() { if (state === 'off') state = 'standby'; },
-    powerOff() { state = 'off'; },
-    fault() { state = 'fault'; },
+    powerOff() { state = 'off'; prefixAt = -Infinity; },
+    fault() { state = 'fault'; prefixAt = -Infinity; },
     recovered() { if (state === 'fault') state = 'standby'; },
 
     handleFinal(text) {
@@ -55,12 +64,7 @@ export function createEngine({ config, doc }) {
           state = 'writing';
           return { action: 'open', text };
         }
-        return {
-          action: 'standby',
-          text,
-          words: words(text).length,
-          containsOpen: Boolean(splitAtPhrase(text, config.open)),
-        };
+        return { action: 'standby', text, words: words(text).length, containsOpen: Boolean(splitAtPhrase(text, config.open)) };
       }
 
       if (state === 'writing') {
@@ -68,6 +72,7 @@ export function createEngine({ config, doc }) {
         if (closing) {
           const before = closing.before ? writeOrCommand(closing.before) : null;
           state = 'standby';
+          prefixAt = -Infinity;
           return { action: 'close', before, after: closing.after };
         }
         return writeOrCommand(text);

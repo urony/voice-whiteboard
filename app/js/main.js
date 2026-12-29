@@ -1,18 +1,22 @@
-import { CONFIG } from './config.js';
-import { createBoardDoc } from './board-doc.js';
+import { commandById, commandName } from './commands.js';
+import { createBoardDoc, parseLines } from './board-doc.js';
+import { createBoardView } from './board-view.js';
 import { createEngine } from './engine.js';
 import { createRecognizer } from './recognizer.js';
 import { createMic } from './mic.js';
 import { createSounds } from './sounds.js';
 import { createTestLog, eventName } from './test-log.js';
-import { displaySegments, words } from './text.js';
+import { createStore, newLesson } from './store.js';
+import { createSettingsPanel, renderLessons, renderStart, renderTools } from './panels.js';
+import { FONTS, SIZES, engineConfig, mergeSettings } from './settings.js';
+import { appendText, copyLines, fmtClass, printBoards } from './render.js';
+import { applyDictionary, words } from './text.js';
 
 const $ = (id) => document.getElementById(id);
-const COMMAND_NAMES = { newLine: 'שורה חדשה', deleteLine: 'מחק שורה' };
 const FAULTS = {
   network: 'אין קשר לשירות הזיהוי. בדקו את האינטרנט.',
   'audio-capture': 'לא נמצא מיקרופון. בדקו שהוא מחובר ונבחר ב-Windows.',
-  'not-allowed': 'Chrome חסם את המיקרופון. לחצו על הסמל שמשמאל לכתובת ואשרו מיקרופון.',
+  'not-allowed': 'Chrome חסם את המיקרופון. לחצו על הסמל שליד הכתובת ואשרו מיקרופון.',
   'service-not-allowed': 'שירות הזיהוי חסום במחשב או בדפדפן הזה.',
   'language-not-supported': 'שירות הזיהוי אינו תומך בעברית בדפדפן הזה.',
   unsupported: 'הדפדפן הזה אינו תומך בזיהוי דיבור. פתחו את הלוח ב-Chrome.',
@@ -20,23 +24,149 @@ const FAULTS = {
   'start-failed': 'שירות הזיהוי לא נפתח.',
 };
 const MISSES = {
-  'prefix-alone': 'המילה "פקודה" נאמרה לבדה ונכתבה',
-  'missing-prefix': 'נאמרה בלי "פקודה" ונכתבה',
+  'missing-prefix': 'נאמרה בלי הקידומת ונכתבה',
   'command-inside-text': 'הופיעה בתוך משפט ונכתבה',
 };
+const SAVE = { pending: 'שומר', saved: 'נשמר', browser: 'נשמר בדפדפן בלבד' };
 
-const doc = createBoardDoc();
-const engine = createEngine({ config: CONFIG, doc });
+/* ---------- שיעור, לוחות ושמירה ---------- */
+
+let saveTimer = null;
+addEventListener('pagehide', () => { if (saveTimer) persist(); }); // לפני המאזין של store
+
+const store = createStore({ onStatus(s) { $('saveState').textContent = SAVE[s]; } });
+let settings = mergeSettings(store.localSettings());
+let lesson = newLesson();
+let docs = [];
+let index = 0;
+let stored = false; // שיעור ריק שלא נכתב בו דבר אינו נשמר
+const doc = () => docs[index];
+
+const view = createBoardView($('board'), { onEdit: () => renderPen(), onSave: () => run('save') });
+
+function persist() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!stored && docs.every((d) => d.isEmpty)) return;
+  stored = true;
+  lesson = { ...lesson, boards: docs.map((d) => d.serialize()), current: index, updatedAt: Date.now() };
+  store.putLesson(lesson);
+}
+const touch = () => { saveTimer ??= setTimeout(persist, 400); };
+
+function openLesson(next, at = next.current ?? 0) {
+  if (saveTimer) persist();
+  lesson = next;
+  stored = Boolean(store.lesson(next.id));
+  docs = (next.boards.length ? next.boards : [[]]).map((b) => createBoardDoc(b, { onChange: touch }));
+  index = Math.max(0, Math.min(at, docs.length - 1));
+  sessionStorage.setItem('kol-current', next.id);
+  $('start').hidden = true;
+  $('saveState').textContent = stored ? SAVE.saved : '';
+  showBoard();
+}
+
+function showBoard() {
+  view.show(doc());
+  $('boardPlace').textContent = `לוח ${index + 1} מתוך ${docs.length}`;
+  $('boardPrev').disabled = index === 0;
+  $('boardNext').disabled = index === docs.length - 1;
+  renderPen();
+  renderLessonsPanel();
+}
+
+function goBoard(by) {
+  const to = index + by;
+  if (!docs[to]) return { failed: by > 0 ? 'זה הלוח האחרון' : 'זה הלוח הראשון' };
+  index = to;
+  showBoard();
+  return {};
+}
+
+function addBoard() {
+  if (docs.at(-1).isEmpty) {
+    if (index === docs.length - 1) return { failed: 'הלוח הזה עדיין ריק' };
+    index = docs.length - 1;
+  } else {
+    docs.push(createBoardDoc(null, { onChange: touch }));
+    index = docs.length - 1;
+    touch();
+  }
+  showBoard();
+  return {};
+}
+
+function change(next) {
+  settings = { ...next, updatedAt: Date.now() };
+  store.putSettings(settings);
+  applySettings();
+}
+
+function applySettings() {
+  engine.configure(engineConfig(settings));
+  const root = document.documentElement.style;
+  root.setProperty('--board-size', SIZES[settings.size]);
+  root.setProperty('--board-font', FONTS[settings.font][1]);
+  $('font').value = settings.font;
+  $('sizeDown').disabled = settings.size === 0;
+  $('sizeUp').disabled = settings.size === SIZES.length - 1;
+  renderTools(settings, run);
+  renderState();
+}
+
+/* ---------- ביצוע פקודות: מהקול, מארגז הפקודות ומהמקלדת ---------- */
+
+const operations = {
+  newLine: () => doc().newLine(),
+  indent: (by) => (doc().indent(by) ? {} : { failed: by > 0 ? 'אי אפשר להזיח יותר' : 'השורה כבר בקצה' }),
+  style: (patch) => { doc().style(patch); },
+  styleScope: (scope, patch) => { doc().styleScope(scope, patch); },
+  symbol: (s) => { doc().insertText(s); },
+  size(by) {
+    const size = settings.size + by;
+    if (!SIZES[size]) return { failed: by > 0 ? 'זה הגודל המרבי' : 'זה הגודל המזערי' };
+    change({ ...settings, size });
+    return {};
+  },
+  font: (font) => { change({ ...settings, font }); },
+  undo: () => (doc().undo() ? {} : { failed: 'אין מה לבטל' }),
+  redo: () => (doc().redo() ? {} : { failed: 'אין מה להחזיר' }),
+  deleteWord: () => ({ removed: doc().deleteWord() }),
+  deleteLine: () => ({ removed: doc().deleteLine() }),
+  boardNew: addBoard,
+  boardGo: goBoard,
+  save() { persist(); store.flush(); return {}; },
+};
+
+function execute(id) {
+  const [op, ...args] = commandById[id].op;
+  const result = operations[op](...args) ?? {};
+  view.render();
+  renderPen();
+  flash(result.failed ?? settings.phrases[id][0]);
+  return result;
+}
+function run(id) { execute(id); }
+
+/* ---------- זיהוי ---------- */
+
+const engine = createEngine({
+  config: engineConfig(settings),
+  execute,
+  write(text) {
+    const written = doc().insertText(applyDictionary(text, settings.dictionary));
+    view.render();
+    return written;
+  },
+});
 const sounds = createSounds();
-const log = createTestLog({ onChange: renderLog });
+const log = createTestLog({ onChange: () => renderLog() });
 
 let on = false;
 let testMode = false;    // תמיד מתחיל כבוי, גם אחרי רענון
 let faultInfo = null;
 let lastVoiceAt = 0;
 let lastInterimAt = 0;
-
-/* ---------- זיהוי ---------- */
 
 const mic = createMic({
   onLevel({ level, voice }) {
@@ -52,7 +182,7 @@ const mic = createMic({
 });
 
 const recognizer = createRecognizer({
-  lang: CONFIG.lang,
+  lang: 'he-IL',
   async beforeStart() {
     if (!navigator.onLine) throw Object.assign(new Error('offline'), { code: 'network' });
     await mic.ensure();
@@ -76,6 +206,7 @@ const recognizer = createRecognizer({
       detail: `${info.code}${info.willRetry ? `, ניסיון נוסף בעוד ${info.delay / 1000} שניות` : ', ללא ניסיון נוסף'}`,
     });
     if (first) sounds.play('fault');
+    flash('');
     renderState();
   },
   onRecovered() {
@@ -118,15 +249,17 @@ function handleFinal({ text, confidence, alternatives }) {
   const alt = testMode || stateBefore === 'writing' ? { alternatives } : {};
 
   const logWritten = (w) => {
+    if (w.action === 'prefix') { log.add('prefix', { ...base, ...alt, text: w.text }); return; }
     if (w.action === 'command') {
-      log.add('command', {
-        ...base, ...alt, id: w.id, text: w.text,
-        detail: w.removed ? `נמחק: ${w.removed}` : '',
-      });
+      const detail = [w.removed && `נמחק: ${w.removed}`, w.failed].filter(Boolean).join('. ');
+      log.add('command', { ...base, ...alt, id: w.id, text: w.text, detail });
       return;
     }
     const [kind, id] = (w.note ?? '').split(':');
-    const detail = MISSES[kind] && (id ? `"${COMMAND_NAMES[id]}" ${MISSES[kind]}` : MISSES[kind]);
+    const detail = [
+      MISSES[kind] && `"${commandName(id)}" ${MISSES[kind]}`,
+      w.text !== w.heard && `נשמע: ${w.heard}`,
+    ].filter(Boolean).join('. ');
     log.add('write', { ...base, ...alt, text: w.text, detail });
   };
 
@@ -138,18 +271,22 @@ function handleFinal({ text, confidence, alternatives }) {
   }
   if (r.action === 'open') {
     log.add('open', { ...base, ...alt, text: r.text });
+    $('start').hidden = true;
+    flash('');
     sounds.play('open');
   } else if (r.action === 'close') {
     if (r.before) logWritten(r.before);
     const after = r.after ? heard(r.after, false) : {};
     const said = after.text ?? after.detail;
     log.add('close', { ...base, detail: said ? `נאמר אחרי הסגירה ולא נכתב: ${said}` : '' });
+    flash('');
     sounds.play('close');
   } else {
     logWritten(r);
+    if (r.action === 'prefix') flash('איזו פקודה?', 6000);
+    else if (r.action === 'write') flash('');
   }
   renderState();
-  renderBoard();
 }
 
 /* ---------- הפעלה וכיבוי ---------- */
@@ -173,6 +310,7 @@ function powerOff() {
   wakeLock?.release();
   wakeLock = null;
   log.add('power-off', { state: 'off' });
+  flash('');
   renderInterim('');
   renderState();
 }
@@ -187,8 +325,10 @@ async function keepAwake() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (on) log.add('visibility', { state: engine.state, detail: document.visibilityState === 'visible' ? 'חזרה לתצוגה' : 'הוסתרה' });
+  const visible = document.visibilityState === 'visible';
+  if (on) log.add('visibility', { state: engine.state, detail: visible ? 'חזרה לתצוגה' : 'הוסתרה' });
   keepAwake();
+  if (visible) syncNow();
 });
 addEventListener('offline', () => recognizer.fail('network'));
 addEventListener('online', () => recognizer.kick());
@@ -203,65 +343,49 @@ navigator.mediaDevices?.addEventListener('devicechange', async () => {
 
 /* ---------- תצוגה ---------- */
 
+let flashText = '';
+let flashTimer = null;
+function flash(text, ms = 2500) {
+  clearTimeout(flashTimer);
+  flashText = text;
+  if (text) flashTimer = setTimeout(() => { flashText = ''; renderState(); }, ms);
+  renderState();
+}
+
 function renderState() {
   const s = engine.state;
   document.body.dataset.state = s;
   const connecting = on && s === 'off';
   $('modeName').textContent = connecting ? 'מתחבר' : { off: 'כבוי', standby: 'ממתין', writing: 'כותב', fault: 'תקלה' }[s];
-  $('modeHint').textContent = connecting ? 'אם Chrome מבקש מיקרופון, לחצו על אישור'
-    : s === 'off' ? 'הלוח אינו מאזין'
-    : s === 'standby' ? `לפתיחה אומרים: ${CONFIG.open[0]}`
-    : s === 'writing' ? `לסגירה אומרים: ${CONFIG.close[0]}`
-    : `${FAULTS[faultInfo?.code] ?? 'הזיהוי אינו זמין.'} ${faultInfo?.willRetry ? 'מנסה להתחבר שוב.' : 'כבו והפעילו את ההאזנה כדי לנסות שוב.'}`;
+  $('modeHint').textContent = flashText || (connecting ? 'אם Chrome מבקש מיקרופון, לחצו על אישור'
+    : s === 'off' ? 'הלוח אינו מאזין. אפשר לכתוב במקלדת'
+    : s === 'standby' ? `לפתיחה אומרים: ${settings.open[0]}`
+    : s === 'writing' ? `לסגירה אומרים: ${settings.close[0]}`
+    : `${FAULTS[faultInfo?.code] ?? 'הזיהוי אינו זמין.'} ${faultInfo?.willRetry ? 'מנסה להתחבר שוב.' : 'כבו והפעילו את ההאזנה כדי לנסות שוב.'}`);
   $('power').textContent = on ? 'כיבוי האזנה' : 'הפעלת האזנה';
 }
+
+function renderPen() { $('penSample').className = fmtClass(doc().pen); }
 
 function renderInterim(text) {
   const box = $('interim');
   box.replaceChildren();
   if (!text) return;
   const span = document.createElement('span');
-  appendText(span, text);
+  appendText(span, applyDictionary(text, settings.dictionary));
   box.append(span);
-  box.classList.add('fits');
-  box.classList.toggle('fits', span.offsetWidth <= box.clientWidth - 88);
-}
-
-function appendText(parent, text) {
-  for (const seg of displaySegments(text)) {
-    if (!seg.ltr) { parent.append(seg.text); continue; }
-    const bdi = document.createElement('bdi');
-    bdi.dir = 'ltr';
-    bdi.textContent = seg.text;
-    parent.append(bdi);
-  }
-}
-
-function renderBoard() {
-  const { line: at, col } = doc.cursor;
-  const caret = document.createElement('span');
-  caret.className = 'caret';
-  $('board').replaceChildren(...doc.lines.map((text, i) => {
-    const div = document.createElement('div');
-    div.className = 'line';
-    if (i !== at) { appendText(div, text); return div; }
-    appendText(div, text.slice(0, col));
-    div.append(caret);
-    appendText(div, text.slice(col));
-    return div;
-  }));
-  caret.scrollIntoView({ block: 'nearest' });
+  box.classList.toggle('fits', span.offsetWidth <= box.clientWidth - 72);
 }
 
 let logFrame = 0;
 function renderLog() {
-  if ($('logPanel').hidden || logFrame) return;
+  if ($('panel-log').hidden || logFrame) return;
   logFrame = requestAnimationFrame(() => {
     logFrame = 0;
     const s = log.summary();
     $('summaryTitle').textContent = log.test ? `ספירה: ${log.test}` : 'ספירה';
     $('counts').replaceChildren(...[
-      ['פתיחות', s.open], ['סגירות', s.close], ['שורה חדשה', s.newLine], ['מחק שורה', s.deleteLine], ['תקלות', s.fault],
+      ['פתיחות', s.open], ['סגירות', s.close], ['פקודות', s.command], ['מתוכן מחיקות', s.deletions], ['תקלות', s.fault],
       ['זמן תגובה חציוני למילת פקודה', s.waitMs === null ? 'אין עדיין' : `${(s.waitMs / 1000).toFixed(1)} שניות`],
     ].flatMap(([k, v]) => {
       const dt = document.createElement('dt'); dt.textContent = k;
@@ -282,7 +406,65 @@ function renderLog() {
   });
 }
 
-/* ---------- כפתורים ---------- */
+/* ---------- פאנלים ---------- */
+
+const settingsPanel = createSettingsPanel({ get: () => settings, change });
+
+function openPanel(name) {
+  for (const p of document.querySelectorAll('.panel')) p.hidden = p.id !== `panel-${name}`;
+  for (const b of document.querySelectorAll('.actions [data-panel]')) b.setAttribute('aria-expanded', String(b.dataset.panel === name));
+  if (name === 'lessons') { renderLessonsPanel(); syncNow(); }
+  if (name === 'settings') settingsPanel.render();
+  if (name === 'log') renderLog();
+}
+for (const b of document.querySelectorAll('[data-panel]')) {
+  b.onclick = () => openPanel($(`panel-${b.dataset.panel}`).hidden ? b.dataset.panel : null);
+}
+
+function renderLessonsPanel() {
+  if ($('panel-lessons').hidden) return;
+  renderLessons({
+    lesson, index, lessons: store.lessons,
+    previews: docs.map((d) => d.lines.find((l) => l.text.trim())?.text ?? ''),
+    on: {
+      board(i) { index = i; showBoard(); },
+      deleteBoard(i) {
+        if (!docs[i].isEmpty && !confirm(`למחוק את לוח ${i + 1}? אי אפשר לשחזר אותו.`)) return;
+        docs.splice(i, 1);
+        if (index > i || index === docs.length) index -= 1;
+        touch();
+        showBoard();
+      },
+      open: (id) => openLesson(store.lesson(id)),
+      remove(id) { store.putLesson({ ...store.lesson(id), deleted: true, updatedAt: Date.now() }); renderLessonsPanel(); },
+      restore(id) { store.putLesson({ ...store.lesson(id), deleted: false, updatedAt: Date.now() }); renderLessonsPanel(); },
+    },
+  });
+}
+
+$('lessonName').onchange = (e) => {
+  const name = e.target.value.trim();
+  if (!name) { e.target.value = lesson.name; return; }
+  lesson = { ...lesson, name };
+  stored = true;
+  persist();
+};
+$('lessonNew').onclick = $('startNew').onclick = () => { openLesson(newLesson()); view.focus(); };
+$('boardPrev').onclick = () => goBoard(-1);
+$('boardNext').onclick = () => goBoard(1);
+$('boardNew').onclick = () => run('boardNew');
+$('sizeUp').onclick = () => run('bigger');
+$('sizeDown').onclick = () => run('smaller');
+
+const allBoards = () => docs.map((d, i) => ({ number: i + 1, lines: d.lines })).filter((b) => b.lines.some((l) => l.text.trim()));
+const thisBoard = () => [{ number: index + 1, lines: doc().lines }];
+const exportOr = (boards, fn) => (boards.some((b) => b.lines.some((l) => l.text.trim())) ? fn(boards) : flash('אין עדיין מה להוציא'));
+const copy = (boards) => copyLines(boards.flatMap((b, i) => (i ? [...parseLines(null), ...b.lines] : b.lines)))
+  .then(() => flash('הועתק. אפשר להדביק ב-Word'), () => flash('ההעתקה לא הצליחה. לחצו שוב'));
+$('printBoard').onclick = () => exportOr(thisBoard(), (b) => printBoards(lesson.name, b));
+$('printLesson').onclick = () => exportOr(allBoards(), (b) => printBoards(lesson.name, b));
+$('copyBoard').onclick = () => exportOr(thisBoard(), copy);
+$('copyLesson').onclick = () => exportOr(allBoards(), copy);
 
 $('power').onclick = () => (on ? powerOff() : powerOn());
 $('fullscreen').onclick = () =>
@@ -290,13 +472,7 @@ $('fullscreen').onclick = () =>
 document.addEventListener('fullscreenchange', () => {
   $('fullscreen').textContent = document.fullscreenElement ? 'יציאה ממסך מלא' : 'מסך מלא';
 });
-$('logToggle').onclick = () => {
-  const panel = $('logPanel');
-  panel.hidden = !panel.hidden;
-  $('logToggle').setAttribute('aria-expanded', String(!panel.hidden));
-  $('logToggle').textContent = panel.hidden ? 'יומן בדיקה' : 'סגירת היומן';
-  renderLog();
-};
+
 $('startTest').onclick = () => log.startTest($('testName').value);
 $('testMode').checked = false;
 $('testMode').onchange = (e) => {
@@ -304,7 +480,6 @@ $('testMode').onchange = (e) => {
   $('testNotice').hidden = !testMode;
   log.add('test-mode', { state: engine.state, detail: testMode ? 'הופעל' : 'כובה' });
 };
-$('clearBoard').onclick = () => { doc.clear(); log.add('board-clear', { state: engine.state }); renderBoard(); };
 $('clearLog').onclick = () => {
   if (confirm('למחוק את כל היומן מהמחשב? אם עוד לא הורדתם אותו, הוא יאבד.')) log.clear();
 };
@@ -318,10 +493,28 @@ $('download').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 };
 
-// השרת המקומי נסגר מעצמו כשהלוח כבר אינו פתוח
-const ping = () => fetch('/ping', { cache: 'no-store' }).catch(() => {});
-setInterval(ping, 30000);
+/* ---------- התחלה ---------- */
 
-renderBoard();
-renderState();
-renderLog();
+const living = () => store.lessons.filter((l) => !l.deleted);
+function refreshStart() { renderStart(living(), (id) => { openLesson(store.lesson(id)); view.focus(); }); }
+
+async function syncNow() {
+  const { changed, settings: newer } = await store.sync();
+  if (newer) { settings = mergeSettings(newer); applySettings(); }
+  // השיעור הפתוח עודכן במחשב אחר, ואין כאן שינוי שממתין
+  if (changed.includes(lesson.id) && !saveTimer) openLesson(store.lesson(lesson.id), index);
+  renderLessonsPanel();
+  refreshStart();
+}
+
+const resume = store.lesson(sessionStorage.getItem('kol-current'));
+openLesson(resume && !resume.deleted ? resume : newLesson());
+applySettings();
+document.fonts.ready.then(() => view.render({ scroll: false }));
+syncNow().then(() => {
+  // רענון באמצע שיעור ממשיך מיד. פתיחה רגילה שואלת איזה שיעור.
+  if (!stored && docs.every((d) => d.isEmpty) && engine.state === 'off' && !on && living().length) $('start').hidden = false;
+});
+
+// השרת המקומי נסגר מעצמו כשהלוח כבר אינו פתוח
+setInterval(() => fetch('/ping', { cache: 'no-store' }).catch(() => {}), 30000);

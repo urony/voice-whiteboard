@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>לוח קולי</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%230b6b3f'/%3E%3Crect x='4' y='4' width='24' height='24' fill='white'/%3E%3Cpath d='M9 11h14M13 16h10M17 21h6' stroke='%2314181f' stroke-width='2.5'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-state="off">
@@ -14,23 +14,73 @@
     <span class="mode-name" id="modeName">כבוי</span>
     <span class="mode-hint" id="modeHint"></span>
   </div>
+  <div class="pen" id="pen" title="כך ייראה מה שייכתב עכשיו"><span id="penSample">אבג</span></div>
   <div class="mic" id="mic" hidden>
     <div class="meter" role="img" aria-label="עוצמת המיקרופון"><div class="meter-fill" id="meterFill"></div></div>
     <bdi class="mic-name" id="micName"></bdi>
   </div>
   <div class="actions">
     <button type="button" class="primary" id="power">הפעלת האזנה</button>
+    <button type="button" data-panel="tools">ארגז פקודות</button>
+    <button type="button" data-panel="lessons">שיעורים</button>
+    <button type="button" data-panel="settings">הגדרות</button>
     <button type="button" id="fullscreen">מסך מלא</button>
-    <button type="button" id="logToggle" aria-expanded="false" aria-controls="logPanel">יומן בדיקה</button>
   </div>
 </header>
 
 <p class="notice" id="testNotice" hidden>מצב בדיקה: גם מה שנאמר בהמתנה נרשם ביומן. לא להשתמש מול תלמידים.</p>
 
 <div class="workspace">
-  <main class="board" id="board" aria-label="הלוח"></main>
+  <main class="board" id="board"></main>
 
-  <aside class="log" id="logPanel" aria-label="יומן בדיקה" hidden>
+  <aside class="panel" id="panel-tools" aria-label="ארגז פקודות" hidden>
+    <p class="note">כל כפתור הוא גם פקודה קולית: אומרים את מה שכתוב עליו, לבד ועם הפסקה קצרה. מילים שמסמנים בעכבר מתעצבות מיד.</p>
+    <div id="tools"></div>
+  </aside>
+
+  <aside class="panel" id="panel-lessons" aria-label="שיעורים" hidden>
+    <label for="lessonName">שם השיעור</label>
+    <input type="text" id="lessonName" maxlength="120">
+    <h2>הלוחות בשיעור</h2>
+    <ol class="rows" id="boards"></ol>
+    <h2>הוצאה מהלוח</h2>
+    <div class="button-row">
+      <button type="button" id="printBoard">PDF של הלוח</button>
+      <button type="button" id="printLesson">PDF של כל השיעור</button>
+      <button type="button" id="copyBoard">העתקת הלוח</button>
+      <button type="button" id="copyLesson">העתקת כל השיעור</button>
+    </div>
+    <h2>שיעורים קודמים</h2>
+    <button type="button" class="primary" id="lessonNew">שיעור חדש</button>
+    <ul class="rows" id="lessonList"></ul>
+    <details id="deletedBox"><summary>שיעורים שנמחקו</summary><ul class="rows" id="deletedList"></ul></details>
+  </aside>
+
+  <aside class="panel" id="panel-settings" aria-label="הגדרות" hidden>
+    <p class="note" id="settingsState" role="status">כל שינוי נשמר מיד.</p>
+    <ul class="problems" id="problems" hidden></ul>
+    <h2>כתב</h2>
+    <div class="button-row">
+      <button type="button" id="sizeDown">קטן יותר</button>
+      <button type="button" id="sizeUp">גדול יותר</button>
+      <select id="font" aria-label="פונט"></select>
+    </div>
+    <h2>מילון: מה זוהה, ומה ייכתב</h2>
+    <p class="note">כשהלוח שומע מונח לא נכון, רושמים כאן בדיוק מה הוא כתב ומה צריך להופיע.</p>
+    <div id="dictionary"></div>
+    <button type="button" id="dictAdd">הוספת מילה למילון</button>
+    <h2>מילות הפעלה</h2>
+    <p class="note">אפשר לרשום כמה צורות, עם פסיק ביניהן.</p>
+    <div id="keywords"></div>
+    <details><summary>שינוי שמות הפקודות</summary><div id="phrases"></div></details>
+    <h2>עוד</h2>
+    <div class="button-row">
+      <button type="button" id="resetSettings">חזרה להגדרות המקוריות</button>
+      <button type="button" data-panel="log">יומן בדיקה</button>
+    </div>
+  </aside>
+
+  <aside class="panel" id="panel-log" aria-label="יומן בדיקה" hidden>
     <div class="log-start">
       <label for="testName">איזו בדיקה מתחילה?</label>
       <select id="testName">
@@ -46,23 +96,37 @@
       <button type="button" class="primary" id="startTest">התחלת בדיקה</button>
     </div>
     <label class="check"><input type="checkbox" id="testMode"> לרשום גם מה שנאמר בהמתנה (רק ללא תלמידים)</label>
-
-    <div class="log-actions">
+    <div class="button-row">
       <button type="button" class="primary" id="download">הורדת היומן</button>
-      <button type="button" id="clearBoard">ניקוי הלוח</button>
       <button type="button" id="clearLog">ניקוי היומן</button>
     </div>
-
     <h2 id="summaryTitle">ספירה</h2>
     <dl class="counts" id="counts"></dl>
-
     <h2>אירועים אחרונים</h2>
     <ol class="events" id="events"></ol>
   </aside>
+
+  <section class="start" id="start" aria-labelledby="startTitle" hidden>
+    <div class="start-box">
+      <h1 id="startTitle">איזה שיעור פותחים?</h1>
+      <button type="button" class="primary big" id="startNew">שיעור חדש</button>
+      <ul class="rows" id="startList"></ul>
+    </div>
+  </section>
 </div>
 
-<div class="interim" id="interim" aria-hidden="true"></div>
+<footer class="foot">
+  <div class="interim" id="interim" aria-hidden="true"></div>
+  <div class="place">
+    <span id="saveState"></span>
+    <button type="button" id="boardPrev">לוח קודם</button>
+    <span id="boardPlace"></span>
+    <button type="button" id="boardNext">לוח הבא</button>
+    <button type="button" id="boardNew">לוח חדש</button>
+  </div>
+</footer>
 
+<div id="print" aria-hidden="true"></div>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

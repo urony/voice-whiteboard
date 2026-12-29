@@ -1,0 +1,54 @@
+// ארגז הפקודות. phrases הם ביטויי ברירת המחדל. את כולם אפשר לשנות במסך ההגדרות.
+// prefixed: מוחקת או מחליפה תצוגה, ולכן נאמרת רק אחרי "פקודה".
+import { BOLD, COLOR, UNDERLINE } from './board-doc.js';
+
+const COLORS = [['Red', 'אדום', 1], ['Blue', 'כחול', 2], ['Green', 'ירוק', 3], ['Black', 'שחור', 0]];
+const color = (n) => ({ clear: COLOR, set: n });
+
+export const COMMANDS = [
+  { id: 'newLine', group: 'שורות', phrases: ['שורה חדשה'], op: ['newLine'] },
+  { id: 'indent', group: 'שורות', phrases: ['טאב', 'tab'], op: ['indent', 1] },
+  { id: 'outdent', group: 'שורות', phrases: ['טאב אחורה', 'tab אחורה'], op: ['indent', -1] },
+
+  { id: 'bold', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בולד', 'bold', 'כתב מודגש'], op: ['style', { set: BOLD }] },
+  { id: 'boldOff', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בלי בולד', 'בלי bold', 'בלי הדגשה'], op: ['style', { clear: BOLD }] },
+  { id: 'underline', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['קו תחתון', 'אנדרליין', 'underline'], op: ['style', { set: UNDERLINE }] },
+  { id: 'underlineOff', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בלי קו תחתון', 'בלי אנדרליין', 'בלי underline'], op: ['style', { clear: UNDERLINE }] },
+  ...COLORS.map(([k, he, n]) => (
+    { id: `color${k}`, group: 'עיצוב של מה שייכתב מעכשיו', phrases: [`צבע ${he}`], op: ['style', color(n)] })),
+  { id: 'plain', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['כתב רגיל'], op: ['style', { clear: BOLD | UNDERLINE | COLOR }] },
+
+  { id: 'boldWord', group: 'עיצוב של המילה האחרונה', phrases: ['הדגש מילה'], op: ['styleScope', 'word', { set: BOLD }] },
+  { id: 'underlineWord', group: 'עיצוב של המילה האחרונה', phrases: ['קו מתחת למילה'], op: ['styleScope', 'word', { set: UNDERLINE }] },
+  ...COLORS.map(([k, he, n]) => (
+    { id: `word${k}`, group: 'עיצוב של המילה האחרונה', phrases: [`מילה ב${he}`], op: ['styleScope', 'word', color(n)] })),
+
+  { id: 'boldLine', group: 'עיצוב של כל השורה', phrases: ['הדגש שורה'], op: ['styleScope', 'line', { set: BOLD }] },
+  { id: 'underlineLine', group: 'עיצוב של כל השורה', phrases: ['קו מתחת לשורה'], op: ['styleScope', 'line', { set: UNDERLINE }] },
+  ...COLORS.map(([k, he, n]) => (
+    { id: `line${k}`, group: 'עיצוב של כל השורה', phrases: [`שורה ב${he}`], op: ['styleScope', 'line', color(n)] })),
+
+  { id: 'bigger', group: 'גודל ופונט של הלוח', phrases: ['כתב גדול יותר'], op: ['size', 1] },
+  { id: 'smaller', group: 'גודל ופונט של הלוח', phrases: ['כתב קטן יותר'], op: ['size', -1] },
+  { id: 'fontRubik', group: 'גודל ופונט של הלוח', phrases: ['פונט רוביק'], op: ['font', 'rubik'] },
+  { id: 'fontDavid', group: 'גודל ופונט של הלוח', phrases: ['פונט דוד', 'פונט דויד'], op: ['font', 'david'] },
+  { id: 'fontArial', group: 'גודל ופונט של הלוח', phrases: ['פונט אריאל'], op: ['font', 'arial'] },
+
+  ...[['period', 'שים נקודה', '.'], ['comma', 'שים פסיק', ','], ['colon', 'שים נקודתיים', ':'],
+    ['question', 'שים סימן שאלה', '?'], ['exclamation', 'שים סימן קריאה', '!'], ['dash', 'שים מקף', '-'],
+    ['arrow', 'שים חץ', '←'], ['openParen', 'פתח סוגריים', '('], ['closeParen', 'סגור סוגריים', ')'],
+  ].map(([id, phrase, symbol]) => ({ id, group: 'סימנים', phrases: [phrase], op: ['symbol', symbol] })),
+
+  { id: 'undo', prefixed: true, group: 'תיקון', phrases: ['בטל'], op: ['undo'] },
+  { id: 'redo', prefixed: true, group: 'תיקון', phrases: ['החזר'], op: ['redo'] },
+  { id: 'deleteWord', prefixed: true, group: 'תיקון', phrases: ['מחק מילה'], op: ['deleteWord'] },
+  { id: 'deleteLine', prefixed: true, group: 'תיקון', phrases: ['מחק שורה'], op: ['deleteLine'] },
+
+  { id: 'boardNew', prefixed: true, group: 'לוחות', phrases: ['לוח חדש'], op: ['boardNew'] },
+  { id: 'boardPrev', prefixed: true, group: 'לוחות', phrases: ['לוח קודם'], op: ['boardGo', -1] },
+  { id: 'boardNext', prefixed: true, group: 'לוחות', phrases: ['לוח הבא'], op: ['boardGo', 1] },
+  { id: 'save', prefixed: true, group: 'לוחות', phrases: ['שמור'], op: ['save'] },
+];
+
+export const commandById = Object.fromEntries(COMMANDS.map((c) => [c.id, c]));
+export const commandName = (id) => commandById[id]?.phrases[0] ?? id;

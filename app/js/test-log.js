@@ -1,5 +1,6 @@
 // יומן הבדיקה. נשמר במחשב הזה בלבד, עד שמנקים אותו.
 const KEY = 'kol-board-log-v1';
+const LIMIT = 3000; // היומן אינו גדל בלי סוף בשימוש יומיומי
 
 const EVENTS = {
   'power-on': 'האזנה הופעלה', 'power-off': 'האזנה כובתה', ready: 'מוכן',
@@ -7,7 +8,7 @@ const EVENTS = {
   fault: 'תקלה', retry: 'ניסיון חיבור נכשל', recovered: 'התאוששות',
   'session-start': 'חידוש האזנה', 'service-error': 'הודעת שגיאה מ-Chrome', recycle: 'אתחול האזנה תקועה',
   'lost-interim': 'טקסט זמני שאבד', device: 'מיקרופון', visibility: 'לשונית',
-  'test-start': 'תחילת בדיקה', 'test-mode': 'רישום דיבור בהמתנה', 'board-clear': 'הלוח נוקה',
+  'test-start': 'תחילת בדיקה', 'test-mode': 'רישום דיבור בהמתנה', prefix: 'ממתין להמשך הפקודה',
 };
 export const eventName = (type) => EVENTS[type] ?? type;
 
@@ -35,6 +36,7 @@ export function createTestLog({ onChange }) {
 
   const add = (type, data = {}) => {
     entries.push({ at: Date.now(), test, type, ...data });
+    if (entries.length > LIMIT) entries.splice(0, entries.length - LIMIT);
     saveTimer ??= setTimeout(save, 1000);
     onChange();
   };
@@ -56,8 +58,8 @@ export function createTestLog({ onChange }) {
       return {
         open: count((e) => e.type === 'open'),
         close: count((e) => e.type === 'close'),
-        newLine: count((e) => e.type === 'command' && e.id === 'newLine'),
-        deleteLine: count((e) => e.type === 'command' && e.id === 'deleteLine'),
+        command: count((e) => e.type === 'command'),
+        deletions: count((e) => e.type === 'command' && /^delete/.test(e.id)),
         fault: count((e) => e.type === 'fault'),
         waitMs: waits.length ? waits[Math.floor(waits.length / 2)] : null,
       };
