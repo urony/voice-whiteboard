@@ -1,84 +1,165 @@
 // המצבים והפקודות. מקבל רק תוצאות סופיות, ומחזיר תיאור של מה שקרה.
+// Chrome מחבר לקטע אחד כל מה שנאמר בלי הפסקה של כשנייה וחצי, ולכן קטע אחד
+// יכול להכיל טקסט ופקודות גם יחד. parse מפרק אותו לחלקים לפי הסדר.
 import { normalize, splitAtPhrase, words } from './text.js';
 
 const PREFIX_WAIT_MS = 6000;
+const JOIN_WAIT_MS = 4500; // פקודה שנחתכה לשני קטעים: "הדגש", "שורה"
 
-export function createEngine({ config: initial, execute, write, now = () => performance.now() }) {
-  let config = initial;
+export function createEngine({ config: initial, execute, write, mark = () => null, retract = () => false, now = () => performance.now() }) {
+  let config;
+  let entries;
   let state = 'off'; // off | standby | writing | fault
-  let prefixAt = -Infinity; // "פקודה" נאמרה לבדה ומחכים להמשך
+  let pending = null;   // "פקודה" נאמרה ומחכים להמשך
+  let last = null;      // הקטע האחרון שנכתב, למקרה שהוא חצי פקודה
 
-  const matches = (text, variants) => {
-    const n = normalize(text);
-    return n !== '' && variants.some((v) => normalize(v) === n);
-  };
-  const find = (text, table) => Object.keys(table).find((id) => matches(text, table[id])) ?? null;
-
-  // הקידומת חובה לפקודות שמוחקות או מחליפות תצוגה, ומותרת גם לפני האחרות
-  function afterPrefix(text) {
-    const split = splitAtPhrase(text, config.prefix);
-    return split && !split.before && split.after ? split.after : null;
+  const split = (p) => normalize(p).split(' ').filter(Boolean);
+  function configure(next) {
+    config = next;
+    entries = [];
+    const add = (id, phrase, extra) => { const target = split(phrase); if (target.length) entries.push({ id, target, ...extra }); };
+    for (const [id, phrases] of Object.entries(config.prefixed)) for (const p of phrases) add(id, p, { needsPrefix: true });
+    for (const [id, phrases] of Object.entries(config.short)) {
+      for (const p of phrases) add(id, p, { edge: config.edge(id, p) });
+    }
+    entries.sort((a, b) => b.target.length - a.target.length); // הביטוי הארוך קודם
   }
-  const findAny = (text) => find(text, config.prefixed) ?? find(text, config.short);
+  configure(initial);
+  const prefixes = () => config.prefix.map(split).filter((p) => p.length);
 
-  // דברים שקרוב לוודאי נאמרו כפקודה אך נכתבו כטקסט. ליומן בלבד.
-  function nearMiss(text) {
-    const id = find(text, config.prefixed);
-    if (id) return `missing-prefix:${id}`;
-    for (const table of [config.prefixed, config.short]) {
-      for (const [cid, variants] of Object.entries(table)) {
-        const long = variants.filter((v) => words(v).length > 1);
-        if (splitAtPhrase(text, long)) return `command-inside-text:${cid}`;
+  // כללים: אחרי "פקודה" כל פקודה פועלת בכל מקום בקטע.
+  // בלי "פקודה": פקודה רגילה פועלת בכל מקום, ופקודה שהיא גם צירוף טבעי ("צבע אדום") רק בסוף הקטע.
+  // מחיקה, ביטול והחלפת לוח פועלים רק אחרי "פקודה".
+  function parse(text, afterPrefix = false) {
+    const tokens = words(text);
+    const flat = [];
+    tokens.forEach((t, index) => split(t).forEach((word) => flat.push({ word, index })));
+    const at = (i, target) => i + target.length <= flat.length && target.every((w, k) => flat[i + k].word === w);
+
+    const commandAt = (i, explicit) => entries.find((e) => at(i, e.target) && (explicit
+      || (!e.needsPrefix && (!e.edge || onlyCommands(i + e.target.length)))));
+    function onlyCommands(i) {
+      if (i >= flat.length) return true;
+      const p = prefixes().find((x) => at(i, x));
+      const start = p ? i + p.length : i;
+      if (p && start >= flat.length) return true;
+      return entries.some((e) => (p || !e.needsPrefix) && at(start, e.target) && onlyCommands(start + e.target.length));
+    }
+
+    const parts = [];
+    let from = 0; // תחילת הטקסט שעוד לא שויך, לפי מילים במקור
+    const flush = (to) => { const t = tokens.slice(from, to).join(' '); if (normalize(t)) parts.push({ kind: 'text', text: t }); };
+    let i = 0;
+    while (i < flat.length) {
+      const p = prefixes().find((x) => at(i, x));
+      if (p && i + p.length === flat.length) {
+        flush(flat[i].index);
+        parts.push({ kind: 'prefix', text: tokens.slice(flat[i].index).join(' ') });
+        return parts;
       }
+      let start = i;
+      let hit = null;
+      if (p) { start = i + p.length; hit = commandAt(start, true); }
+      if (!hit) { start = i; hit = commandAt(i, afterPrefix && i === 0); }
+      if (!hit) { i += 1; continue; }
+      flush(flat[i].index);
+      const end = start + hit.target.length;
+      from = flat[end - 1].index + 1;
+      parts.push({ kind: 'command', id: hit.id, text: tokens.slice(flat[i].index, from).join(' ') });
+      i = end;
     }
-    return null;
+    flush(tokens.length);
+    return parts;
   }
 
-  function writeOrCommand(text) {
-    const waiting = now() - prefixAt < PREFIX_WAIT_MS;
-    prefixAt = -Infinity;
-    if (matches(text, config.prefix)) {
-      prefixAt = now();
-      return { action: 'prefix', text };
+  const single = (parts) => (parts.length === 1 && parts[0].kind === 'command' ? parts[0] : null);
+
+  function dictate(text, alternatives = []) {
+    const before = last;
+    last = null;
+    const waiting = pending && now() - pending.at < PREFIX_WAIT_MS ? pending : null;
+    const owed = pending?.word ?? ''; // "פקודה" שהייתה בסוף משפט, ולא הגיעה אחריה פקודה
+    pending = null;
+
+    let parts = parse(text, Boolean(waiting));
+    const plain = parts.length === 1 && parts[0].kind === 'text';
+
+    if (plain && before && now() - before.at < JOIN_WAIT_MS) {
+      const joined = single(parse(`${before.text} ${text}`));
+      if (joined && retract(before.mark)) parts = [{ ...joined, note: 'joined' }];
     }
-    const rest = afterPrefix(text);
-    const id = (rest && findAny(rest)) ?? (waiting ? findAny(text) : null) ?? find(text, config.short);
-    if (id) return { action: 'command', id, text, ...execute(id) };
-    const note = nearMiss(text);
-    return { action: 'write', heard: text, text: write(text), note };
+    const count = words(text).length;
+    if (count <= 4 && parts.some((p) => p.kind === 'text')) {
+      const alt = alternatives.filter((a) => words(a).length >= count)
+        .map((a) => single(parse(a))).find((c) => c && !(c.id in config.prefixed));
+      if (alt) parts = [{ ...alt, note: 'alternative', heard: text }];
+    }
+    if (owed && parts[0].kind === 'text') parts[0] = { ...parts[0], text: `${owed} ${parts[0].text}` };
+
+    return parts.map((p, i) => {
+      if (p.kind === 'command') return { action: 'command', ...p, ...execute(p.id) };
+      if (p.kind === 'prefix') {
+        pending = { at: now(), word: i ? p.text : '' };
+        return { action: 'prefix', text: p.text };
+      }
+      const missing = entries.find((e) => e.needsPrefix && split(p.text).join(' ') === e.target.join(' '));
+      const written = write(p.text);
+      if (parts.length === 1 && words(text).length <= 3) last = { text, at: now(), mark: mark() };
+      return { action: 'write', heard: p.text, text: written, note: missing ? `missing-prefix:${missing.id}` : null };
+    });
+  }
+
+  function reset() { pending = null; last = null; }
+
+  function handleFinal(text, alternatives = []) {
+    if (!normalize(text)) return { action: 'ignored' };
+
+    if (state === 'standby') {
+      const opening = splitAtPhrase(text, config.open);
+      // לבדה, בסוף דיבור, או בתחילת ההכתבה. באמצע משפט היא אינה פותחת.
+      if (opening && !(opening.before && opening.after)) {
+        state = 'writing';
+        reset();
+        return { action: 'open', before: opening.before, rest: opening.after ? handleFinal(opening.after) : null };
+      }
+      return { action: 'standby', text, words: words(text).length, containsOpen: Boolean(opening) };
+    }
+
+    if (state === 'writing') {
+      const closing = splitAtPhrase(text, config.close);
+      if (closing) {
+        const parts = closing.before ? dictate(closing.before) : [];
+        state = 'standby';
+        reset();
+        return { action: 'close', parts, after: closing.after };
+      }
+      return { action: 'dictation', parts: dictate(text, alternatives) };
+    }
+    return { action: 'ignored' };
   }
 
   return {
     get state() { return state; },
-    configure(next) { config = next; },
+    configure,
     ready() { if (state === 'off') state = 'standby'; },
-    powerOff() { state = 'off'; prefixAt = -Infinity; },
-    fault() { state = 'fault'; prefixAt = -Infinity; },
+    powerOff() { state = 'off'; reset(); },
+    fault() { state = 'fault'; reset(); },
     recovered() { if (state === 'fault') state = 'standby'; },
+    handleFinal,
 
-    handleFinal(text) {
-      if (!normalize(text)) return { action: 'ignored' };
-
-      if (state === 'standby') {
-        if (matches(text, config.open)) {
-          state = 'writing';
-          return { action: 'open', text };
-        }
-        return { action: 'standby', text, words: words(text).length, containsOpen: Boolean(splitAtPhrase(text, config.open)) };
-      }
-
+    // מה הלוח הבין עד כה מהתוצאה הזמנית. לתצוגה בלבד, לא מבוצע דבר.
+    preview(text) {
       if (state === 'writing') {
         const closing = splitAtPhrase(text, config.close);
-        if (closing) {
-          const before = closing.before ? writeOrCommand(closing.before) : null;
-          state = 'standby';
-          prefixAt = -Infinity;
-          return { action: 'close', before, after: closing.after };
-        }
-        return writeOrCommand(text);
+        const waiting = pending && now() - pending.at < PREFIX_WAIT_MS;
+        const parts = parse(closing ? closing.before : text, Boolean(waiting));
+        return closing ? [...parts, { kind: 'close', text: config.close[0] }] : parts;
       }
-
-      return { action: 'ignored' };
+      if (state === 'standby') {
+        const opening = splitAtPhrase(text, config.open);
+        if (opening && !opening.before) return [{ kind: 'open', text: config.open[0] }, ...(opening.after ? parse(opening.after) : [])];
+      }
+      return [];
     },
   };
 }

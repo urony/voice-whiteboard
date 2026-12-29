@@ -27,10 +27,18 @@ export function createTestLog({ onChange }) {
     test = entries.at(-1)?.test ?? '';
   } catch { entries = []; }
 
+  // עותק בתיקייה "יומני בדיקה", כדי שאפשר יהיה לנתח בלי להוריד ידנית
+  const copyToFolder = () => {
+    copyTimer = null;
+    fetch('/data/log', { method: 'PUT', headers: { 'X-Kol-Board': '1' }, body: JSON.stringify(entries) }).catch(() => {});
+  };
+  let copyTimer = entries.length ? setTimeout(copyToFolder, 500) : null;
+
   const save = () => {
     clearTimeout(saveTimer);
     saveTimer = null;
     try { localStorage.setItem(KEY, JSON.stringify(entries)); } catch { /* אין מקום: היומן נשאר בזיכרון */ }
+    copyTimer ??= setTimeout(copyToFolder, 5000);
   };
   addEventListener('pagehide', save);
 

@@ -8,7 +8,7 @@ import { createSounds } from './sounds.js';
 import { createTestLog, eventName } from './test-log.js';
 import { createStore, newLesson } from './store.js';
 import { createSettingsPanel, renderLessons, renderStart, renderTools } from './panels.js';
-import { FONTS, SIZES, engineConfig, mergeSettings } from './settings.js';
+import { FONTS, SIZES, compactSettings, engineConfig, mergeSettings, spoken } from './settings.js';
 import { appendText, copyLines, fmtClass, printBoards } from './render.js';
 import { applyDictionary, words } from './text.js';
 
@@ -25,7 +25,6 @@ const FAULTS = {
 };
 const MISSES = {
   'missing-prefix': 'נאמרה בלי הקידומת ונכתבה',
-  'command-inside-text': 'הופיעה בתוך משפט ונכתבה',
 };
 const SAVE = { pending: 'שומר', saved: 'נשמר', browser: 'נשמר בדפדפן בלבד' };
 
@@ -98,7 +97,7 @@ function addBoard() {
 
 function change(next) {
   settings = { ...next, updatedAt: Date.now() };
-  store.putSettings(settings);
+  store.putSettings(compactSettings(settings));
   applySettings();
 }
 
@@ -158,6 +157,8 @@ const engine = createEngine({
     view.render();
     return written;
   },
+  mark: () => doc().mark,
+  retract: (m) => doc().retract(m),
 });
 const sounds = createSounds();
 const log = createTestLog({ onChange: () => renderLog() });
@@ -194,7 +195,7 @@ const recognizer = createRecognizer({
   },
   onInterim(text) {
     if (text) lastInterimAt = performance.now();
-    renderInterim(engine.state === 'writing' ? text : '');
+    renderInterim(text);
   },
   onFinal: handleFinal,
   onFault(info) {
@@ -237,7 +238,7 @@ function heard(text, dictated) {
 function handleFinal({ text, confidence, alternatives }) {
   const now = performance.now();
   const stateBefore = engine.state;
-  const r = engine.handleFinal(text);
+  const r = engine.handleFinal(text, alternatives);
   if (r.action === 'ignored') return;
 
   const base = {
@@ -251,7 +252,8 @@ function handleFinal({ text, confidence, alternatives }) {
   const logWritten = (w) => {
     if (w.action === 'prefix') { log.add('prefix', { ...base, ...alt, text: w.text }); return; }
     if (w.action === 'command') {
-      const detail = [w.removed && `נמחק: ${w.removed}`, w.failed].filter(Boolean).join('. ');
+      const detail = [w.removed && `נמחק: ${w.removed}`, w.failed, w.note === 'joined' && 'חוברה משני קטעים',
+        w.note === 'alternative' && `לפי החלופה של Chrome. נשמע: ${w.heard}`].filter(Boolean).join('. ');
       log.add('command', { ...base, ...alt, id: w.id, text: w.text, detail });
       return;
     }
@@ -267,26 +269,35 @@ function handleFinal({ text, confidence, alternatives }) {
     const h = heard(r.text, false);
     const near = r.containsOpen ? 'מילת הפתיחה נאמרה בתוך דיבור ולא פתחה' : '';
     log.add('standby', { ...base, ...alt, ...h, detail: [h.detail, near].filter(Boolean).join('. ') });
+    if (r.containsOpen) flash(`שמעתי "${settings.open[0]}" באמצע משפט. אמרו אותה שוב`, 4000);
     return;
   }
   if (r.action === 'open') {
-    log.add('open', { ...base, ...alt, text: r.text });
+    const h = r.before ? heard(r.before, false) : {};
+    log.add('open', { ...base, detail: r.before ? `לפני הפתיחה נאמר: ${h.text ?? h.detail}` : '' });
     $('start').hidden = true;
     flash('');
     sounds.play('open');
-  } else if (r.action === 'close') {
-    if (r.before) logWritten(r.before);
-    const after = r.after ? heard(r.after, false) : {};
-    const said = after.text ?? after.detail;
-    log.add('close', { ...base, detail: said ? `נאמר אחרי הסגירה ולא נכתב: ${said}` : '' });
-    flash('');
-    sounds.play('close');
+    if (r.rest) report(r.rest);
   } else {
-    logWritten(r);
-    if (r.action === 'prefix') flash('איזו פקודה?', 6000);
-    else if (r.action === 'write') flash('');
+    report(r);
   }
   renderState();
+
+  function report(x) {
+    x.parts?.forEach(logWritten);
+    if (x.action === 'close') {
+      const h = x.after ? heard(x.after, false) : {};
+      log.add('close', { ...base, detail: x.after ? `נאמר אחרי הסגירה ולא נכתב: ${h.text ?? h.detail}` : '' });
+      flash('');
+      sounds.play('close');
+      return;
+    }
+    const end = x.parts?.at(-1);
+    if (end?.action === 'prefix') flash('איזו פקודה?', 6000);
+    else if (end?.note?.startsWith('missing-prefix')) flash(`כדי לבצע אומרים: ${spoken(settings, end.note.split(':')[1])}`, 5000);
+    else if (end?.action === 'write') flash('');
+  }
 }
 
 /* ---------- הפעלה וכיבוי ---------- */
@@ -371,8 +382,20 @@ function renderInterim(text) {
   const box = $('interim');
   box.replaceChildren();
   if (!text) return;
+  const parts = engine.preview(text);
+  if (!parts.length) return;
+  // מילים שהובנו כפקודה מוצגות מיד בתווית כהה, עוד לפני שהן מתבצעות
   const span = document.createElement('span');
-  appendText(span, applyDictionary(text, settings.dictionary));
+  for (const p of parts) {
+    if (p.kind === 'text') appendText(span, applyDictionary(p.text, settings.dictionary));
+    else {
+      const chip = document.createElement('b');
+      chip.className = 'chip';
+      chip.textContent = p.text;
+      span.append(chip);
+    }
+    span.append(' ');
+  }
   box.append(span);
   box.classList.toggle('fits', span.offsetWidth <= box.clientWidth - 72);
 }

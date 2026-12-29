@@ -278,6 +278,16 @@ export function createBoardDoc(saved, { onChange = () => {} } = {}) {
         cut(l, i === 0 ? s.col : 0, i === all.length - 1 ? e.col : undefined));
     },
 
+    // לביטול כתיבה של חצי פקודה: רק אם שום דבר לא השתנה מאז
+    get mark() { return lines; },
+    retract(mark) {
+      if (mark !== lines || !undo.length) return false;
+      ({ lines, sel, pen } = undo.pop());
+      lastTag = null;
+      onChange();
+      return true;
+    },
+
     undo: () => restore(undo, redo),
     redo: () => restore(redo, undo),
     serialize: () => lines.map((l) => (l.indent ? { i: l.indent, r: lineRuns(l) } : { r: lineRuns(l) })),

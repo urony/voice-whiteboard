@@ -89,6 +89,7 @@ body[data-state="writing"] .caret.blink, .board:focus-within .caret.blink { anim
 }
 .interim.fits { justify-content: flex-start; }
 .interim span { flex: none; }
+.chip { background: var(--ink); color: #ffffff; border-radius: 5px; padding: 1px 10px; font-weight: 400; }
 .place { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 14px; }
 #saveState { margin-inline-end: 12px; }
 

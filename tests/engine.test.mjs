@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COMMANDS, commandById } from '../app/js/commands.js';
-import { defaults, engineConfig, mergeSettings, validateSettings } from '../app/js/settings.js';
+import { compactSettings, defaults, engineConfig, mergeSettings, validateSettings } from '../app/js/settings.js';
 import { createEngine } from '../app/js/engine.js';
 import { createBoardDoc, toPlain, BOLD, UNDERLINE } from '../app/js/board-doc.js';
 import { normalize, displaySegments, applyDictionary } from '../app/js/text.js';
@@ -15,6 +15,8 @@ function setup(open = true, settings = defaults()) {
     config: engineConfig(settings),
     now: () => clock.t,
     write: (t) => doc.insertText(applyDictionary(t, settings.dictionary)),
+    mark: () => doc.mark,
+    retract: (m) => doc.retract(m),
     execute(id) {
       ran.push(id);
       const [op, ...a] = commandById[id].op;
@@ -36,7 +38,7 @@ test('off and fault ignore everything', () => {
 
 test('open word only when alone, with spelling, niqqud and punctuation variants', () => {
   for (const t of ['עגבנייה', 'עגבניה', ' עגבנייה. ', 'עַגְבָנִיָּה']) assert.equal(setup(false).say(t).action, 'open', t);
-  for (const t of ['העגבנייה', 'קניתי עגבנייה', 'עגבנייה שורה חדשה', 'אבטיח', 'פקודה מחק שורה', 'בולד']) {
+  for (const t of ['העגבנייה', 'קניתי עגבנייה בשוק', 'אבטיח', 'פקודה מחק שורה', 'בולד']) {
     const s = setup(false);
     assert.equal(s.say(t).action, 'standby', t);
     assert.deepEqual(text(s.doc), ['']); assert.deepEqual(s.ran, []);
@@ -52,26 +54,76 @@ test('close alone, at end, in middle; text after is not written', () => {
   }
 });
 
-test('every command runs from each of its phrases, and prefixed ones only with prefix', () => {
+test('every command runs from each phrase: alone, at the end of speech, and after the prefix', () => {
   for (const c of COMMANDS) {
     for (const p of c.phrases) {
-      const s = setup();
-      const r = s.say(c.prefixed ? `פקודה ${p}` : p);
-      assert.equal(r.action, 'command', p); assert.deepEqual(s.ran, [c.id]);
-      const other = setup();
-      other.say(c.prefixed ? p : `פקודה ${p}`);
-      assert.deepEqual(other.ran, c.prefixed ? [] : [c.id], p);
-      const inside = setup();
-      inside.say(`אמרנו ${p} בכיתה`);
-      assert.deepEqual(inside.ran, [], p);
+      const edge = c.edge === true || c.edge?.includes?.(p);
+      const cases = [
+        [p, !c.prefixed], [`פקודה ${p}`, true],
+        [`הדם זורם ${p}`, !c.prefixed], [`הדם זורם פקודה ${p}`, true], [`הדם זורם פקודה ${p} אל הלב`, true],
+        [`הדם זורם ${p} אל הלב`, !c.prefixed && !edge],
+      ];
+      for (const [said, runs] of cases) {
+        const s = setup(); s.say(said);
+        assert.deepEqual(s.ran, runs ? [c.id] : [], said);
+      }
     }
   }
+});
+
+test('real sentences from the first trial', () => {
+  const run = (...said) => { const s = setup(); s.say(...said); return [text(s.doc), s.ran, s.doc]; };
+  assert.deepEqual(run('יופי עכשיו אני רואה שזה עובד כמו שצריך שורה חדשה').slice(0, 2), [['יופי עכשיו אני רואה שזה עובד כמו שצריך', ''], ['newLine']]);
+  assert.deepEqual(run('מעולה שורה חדשה').slice(0, 2), [['מעולה', ''], ['newLine']]);
+  assert.deepEqual(run('שלום', 'פסיק שורה חדשה').slice(0, 2), [['שלום,', ''], ['comma', 'newLine']]);
+  assert.deepEqual(run('שלום', 'נקודה')[0], ['שלום.']);
+  assert.deepEqual(run('בולד', 'מגניב פקודה', 'בלי הדגשה מה קורה כשזה כותב עכשיו').slice(0, 2), [['מגניב מה קורה כשזה כותב עכשיו'], ['bold', 'boldOff']]);
+  assert.deepEqual(run('בלי הדגשה שורה חדשה')[1], ['boldOff', 'newLine']);
+  const [t, ran, d] = run('לא עובד טוב בכלל צבע ירוק', 'ועכשיו כן');
+  assert.deepEqual([t, ran], [['לא עובד טוב בכלל ועכשיו כן'], ['colorGreen']]); assert.equal(d.lines[0].fmt.at(-1), 3);
+  const [t2, ran2, d2] = run('יופי מצויין תמשיך לכתוב הדגש שורה');
+  assert.deepEqual([t2, ran2], [['יופי מצויין תמשיך לכתוב'], ['boldLine']]); assert.equal(d2.lines[0].fmt[0], BOLD);
+  for (const plain of ['ולמה זה לא בצבע ירוק', 'למה זה לא כותב בכתב רגיל', 'האם זה כותב בבולד עכשיו', 'צבע אדום מסמן דם עשיר בחמצן', 'זו נקודה חשובה', 'זו פקודה חשובה']) {
+    assert.deepEqual(run(plain).slice(0, 2), [[plain], []]);
+  }
+});
+
+test('a command cut into two results is joined, only when nothing changed between', () => {
+  const s = setup(); s.say('טקסט'); s.clock.t += 9000;
+  s.say('הדגש'); assert.deepEqual(text(s.doc), ['טקסט הדגש']);
+  s.clock.t += 2000; s.say('שורה');
+  assert.deepEqual(text(s.doc), ['טקסט']); assert.deepEqual(s.ran, ['boldLine']);
+  const late = setup(); late.say('הדגש'); late.clock.t += 6000; late.say('שורה');
+  assert.deepEqual(text(late.doc), ['הדגש שורה']);
+  const typed = setup(); typed.say('הדגש'); typed.doc.type('!'); typed.say('שורה');
+  assert.deepEqual(typed.ran, []);
+});
+
+test('alternative heard by Chrome helps short commands, never deletion or undo', () => {
+  const s = setup(); s.say('שלום');
+  s.e.handleFinal('סים נקודה', ['שים נקודה', 'ס נקודה']); assert.deepEqual(text(s.doc), ['שלום.']);
+  s.e.handleFinal('נקודה מחק שורה', ['פקודה מחק שורה']); assert.ok(!s.ran.includes('deleteLine'));
+});
+
+test('opening: alone, ending speech, or starting the dictation; not in mid-sentence', () => {
+  const a = setup(false); a.say('עגבנייה הדם זורם שורה חדשה'); assert.deepEqual(text(a.doc), ['הדם זורם', '']);
+  const b = setup(false); assert.equal(b.say('טוב בואו נכתוב עגבנייה').action, 'open'); assert.deepEqual(text(b.doc), ['']);
+  const c = setup(false); assert.equal(c.say('קניתי עגבנייה בשוק').action, 'standby'); assert.equal(c.e.state, 'standby');
+  const d = setup(false); d.say('עגבנייה הלב אבטיח שקט בבקשה'); assert.deepEqual(text(d.doc), ['הלב']); assert.equal(d.e.state, 'standby');
+});
+
+test('preview shows what was understood and changes nothing', () => {
+  const s = setup();
+  assert.deepEqual(s.e.preview('הדם זורם שורה חדשה').map((p) => p.kind), ['text', 'command']);
+  assert.deepEqual(s.e.preview('הדם אבטיח').map((p) => p.kind), ['text', 'close']);
+  assert.deepEqual(text(s.doc), ['']); assert.deepEqual(s.ran, []);
+  const w = setup(false); assert.deepEqual(w.e.preview('שיחה פרטית'), []); assert.equal(w.e.preview('עגבנייה הלב')[0].kind, 'open');
 });
 
 test('prefix then pause: next phrase completes it, only for a few seconds', () => {
   const s = setup();
   s.say('טעות');
-  assert.equal(s.say('פקודה').action, 'prefix');
+  assert.equal(s.say('פקודה').parts[0].action, 'prefix');
   s.clock.t += 3000; s.say('מחק שורה');
   assert.deepEqual(text(s.doc), ['']);
   s.say('פקודה'); s.clock.t += 7000; s.say('מחק שורה');
@@ -81,6 +133,8 @@ test('prefix then pause: next phrase completes it, only for a few seconds', () =
   assert.deepEqual(text(c.doc), ['א ב מחק שורה']);
   c.say('פקודה', 'אבטיח', 'עגבנייה', 'מחק שורה');
   assert.deepEqual(c.ran, []);
+  const kept = setup(); kept.say('המוח שולח פקודה', 'אל השריר');
+  assert.deepEqual(text(kept.doc), ['המוח שולח פקודה אל השריר']);
 });
 
 test('formatting: from now on, last word, whole line, selection', () => {
@@ -167,6 +221,12 @@ test('settings: defaults valid, duplicates and closing word rejected, merge fill
   const m = mergeSettings({ open: ['מלפפון'], phrases: { bold: ['עבה'] }, size: 99 });
   assert.deepEqual(m.open, ['מלפפון']); assert.deepEqual(m.phrases.bold, ['עבה']);
   assert.deepEqual(m.phrases.tab, undefined); assert.deepEqual(m.phrases.newLine, ['שורה חדשה']); assert.equal(m.size, 3);
+  const old = { ...defaults(), phrases: { ...defaults().phrases, period: ['שים נקודה'], bold: ['עבה'] } };
+  assert.deepEqual(mergeSettings(old).phrases.period, defaults().phrases.period);
+  assert.deepEqual(mergeSettings(old).phrases.bold, ['עבה']);
+  assert.deepEqual(compactSettings(mergeSettings(old)).phrases, { bold: ['עבה'] });
+  const only = { ...defaults(), version: 2, phrases: { period: ['שים נקודה'] } };
+  assert.deepEqual(mergeSettings(only).phrases.period, ['שים נקודה']);
   const s = setup(false, m); assert.equal(s.say('עגבנייה').action, 'standby'); assert.equal(s.say('מלפפון').action, 'open');
 });
 

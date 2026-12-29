@@ -1,5 +1,6 @@
 // ארגז הפקודות. phrases הם ביטויי ברירת המחדל. את כולם אפשר לשנות במסך ההגדרות.
 // prefixed: מוחקת או מחליפה תצוגה, ולכן נאמרת רק אחרי "פקודה".
+// edge: גם צירוף טבעי במשפט, ולכן בלי "פקודה" היא פועלת רק בסוף קטע הדיבור. true לכל הפקודה, או רשימת ביטויים.
 import { BOLD, COLOR, UNDERLINE } from './board-doc.js';
 
 const COLORS = [['Red', 'אדום', 1], ['Blue', 'כחול', 2], ['Green', 'ירוק', 3], ['Black', 'שחור', 0]];
@@ -10,23 +11,23 @@ export const COMMANDS = [
   { id: 'indent', group: 'שורות', phrases: ['טאב', 'tab'], op: ['indent', 1] },
   { id: 'outdent', group: 'שורות', phrases: ['טאב אחורה', 'tab אחורה'], op: ['indent', -1] },
 
-  { id: 'bold', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בולד', 'bold', 'כתב מודגש'], op: ['style', { set: BOLD }] },
+  { id: 'bold', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בולד', 'bold', 'כתב מודגש', 'עם הדגשה'], op: ['style', { set: BOLD }] },
   { id: 'boldOff', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בלי בולד', 'בלי bold', 'בלי הדגשה'], op: ['style', { clear: BOLD }] },
-  { id: 'underline', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['קו תחתון', 'אנדרליין', 'underline'], op: ['style', { set: UNDERLINE }] },
+  { id: 'underline', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['קו תחתון', 'אנדרליין', 'underline'], edge: ['קו תחתון'], op: ['style', { set: UNDERLINE }] },
   { id: 'underlineOff', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בלי קו תחתון', 'בלי אנדרליין', 'בלי underline'], op: ['style', { clear: UNDERLINE }] },
   ...COLORS.map(([k, he, n]) => (
-    { id: `color${k}`, group: 'עיצוב של מה שייכתב מעכשיו', phrases: [`צבע ${he}`], op: ['style', color(n)] })),
+    { id: `color${k}`, group: 'עיצוב של מה שייכתב מעכשיו', phrases: [`צבע ${he}`], edge: true, op: ['style', color(n)] })),
   { id: 'plain', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['כתב רגיל'], op: ['style', { clear: BOLD | UNDERLINE | COLOR }] },
 
   { id: 'boldWord', group: 'עיצוב של המילה האחרונה', phrases: ['הדגש מילה'], op: ['styleScope', 'word', { set: BOLD }] },
   { id: 'underlineWord', group: 'עיצוב של המילה האחרונה', phrases: ['קו מתחת למילה'], op: ['styleScope', 'word', { set: UNDERLINE }] },
   ...COLORS.map(([k, he, n]) => (
-    { id: `word${k}`, group: 'עיצוב של המילה האחרונה', phrases: [`מילה ב${he}`], op: ['styleScope', 'word', color(n)] })),
+    { id: `word${k}`, group: 'עיצוב של המילה האחרונה', phrases: [`מילה ב${he}`], edge: true, op: ['styleScope', 'word', color(n)] })),
 
   { id: 'boldLine', group: 'עיצוב של כל השורה', phrases: ['הדגש שורה'], op: ['styleScope', 'line', { set: BOLD }] },
   { id: 'underlineLine', group: 'עיצוב של כל השורה', phrases: ['קו מתחת לשורה'], op: ['styleScope', 'line', { set: UNDERLINE }] },
   ...COLORS.map(([k, he, n]) => (
-    { id: `line${k}`, group: 'עיצוב של כל השורה', phrases: [`שורה ב${he}`], op: ['styleScope', 'line', color(n)] })),
+    { id: `line${k}`, group: 'עיצוב של כל השורה', phrases: [`שורה ב${he}`], edge: true, op: ['styleScope', 'line', color(n)] })),
 
   { id: 'bigger', group: 'גודל ופונט של הלוח', phrases: ['כתב גדול יותר'], op: ['size', 1] },
   { id: 'smaller', group: 'גודל ופונט של הלוח', phrases: ['כתב קטן יותר'], op: ['size', -1] },
@@ -34,10 +35,11 @@ export const COMMANDS = [
   { id: 'fontDavid', group: 'גודל ופונט של הלוח', phrases: ['פונט דוד', 'פונט דויד'], op: ['font', 'david'] },
   { id: 'fontArial', group: 'גודל ופונט של הלוח', phrases: ['פונט אריאל'], op: ['font', 'arial'] },
 
-  ...[['period', 'שים נקודה', '.'], ['comma', 'שים פסיק', ','], ['colon', 'שים נקודתיים', ':'],
-    ['question', 'שים סימן שאלה', '?'], ['exclamation', 'שים סימן קריאה', '!'], ['dash', 'שים מקף', '-'],
-    ['arrow', 'שים חץ', '←'], ['openParen', 'פתח סוגריים', '('], ['closeParen', 'סגור סוגריים', ')'],
-  ].map(([id, phrase, symbol]) => ({ id, group: 'סימנים', phrases: [phrase], op: ['symbol', symbol] })),
+  ...[['period', ['נקודה', 'שים נקודה'], '.', ['נקודה']], ['comma', ['פסיק', 'שים פסיק'], ','],
+    ['colon', ['נקודתיים', 'שים נקודתיים'], ':'], ['question', ['סימן שאלה', 'שים סימן שאלה'], '?', ['סימן שאלה']],
+    ['exclamation', ['סימן קריאה', 'שים סימן קריאה'], '!'], ['dash', ['שים מקף'], '-'], ['arrow', ['שים חץ'], '←'],
+    ['openParen', ['פתח סוגריים'], '('], ['closeParen', ['סגור סוגריים'], ')'],
+  ].map(([id, phrases, symbol, edge]) => ({ id, group: 'סימנים', phrases, edge, op: ['symbol', symbol] })),
 
   { id: 'undo', prefixed: true, group: 'תיקון', phrases: ['בטל'], op: ['undo'] },
   { id: 'redo', prefixed: true, group: 'תיקון', phrases: ['החזר'], op: ['redo'] },

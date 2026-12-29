@@ -4,7 +4,9 @@ $port = if ($env:KOLBOARD_PORT) { [int]$env:KOLBOARD_PORT } else { 8765 }
 $url = "http://localhost:$port/"
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\app'))
 $data = if ($env:KOLBOARD_DATA) { $env:KOLBOARD_DATA } else { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\שיעורים')) }
+$logs = if ($env:KOLBOARD_DATA) { $env:KOLBOARD_DATA } else { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\יומני בדיקה')) }
 [void][IO.Directory]::CreateDirectory($data)
+[void][IO.Directory]::CreateDirectory($logs)
 $types = @{ '.html'='text/html; charset=utf-8'; '.js'='text/javascript; charset=utf-8'; '.css'='text/css; charset=utf-8'; '.ttf'='font/ttf'; '.txt'='text/plain; charset=utf-8' }
 
 function Show-Message($text) {
@@ -78,10 +80,11 @@ while ($idle -lt 600) {                       # עשר דקות בלי לוח פ
         $bytes = [Text.Encoding]::UTF8.GetBytes(($all -join "`n"))
       } elseif ($req.HttpMethod -eq 'GET' -and $name -eq 'settings') {
         $bytes = [Text.Encoding]::UTF8.GetBytes((Read-DataFile (Join-Path $data 'settings.json')))
-      } elseif ($req.HttpMethod -eq 'PUT' -and $name -cmatch '^(settings|lesson-[a-z0-9-]{1,60})$' -and $req.ContentLength64 -gt 0 -and $req.ContentLength64 -le 5MB) {
+      } elseif ($req.HttpMethod -eq 'PUT' -and $name -cmatch '^(settings|log|lesson-[a-z0-9-]{1,60})$' -and $req.ContentLength64 -gt 0 -and $req.ContentLength64 -le 5MB) {
         $body = New-Object IO.MemoryStream
         $req.InputStream.CopyTo($body)
-        Write-DataFile (Join-Path $data "$name.json") $body.ToArray()
+        $target = if ($name -eq 'log') { Join-Path $logs "log-$env:COMPUTERNAME.json" } else { Join-Path $data "$name.json" }
+        Write-DataFile $target $body.ToArray()
       } else {
         $res.StatusCode = 400
       }

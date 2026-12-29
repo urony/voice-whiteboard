@@ -110,7 +110,7 @@ test('full flow: standby writes nothing, open, dictate, commands, close', async 
     'שורה חדשה', 'קצב הסינון הכלייתי (GFR) הוא 90 מ״ל לדקה');
   await page.evaluate(() => window.rec().emit('ריכוז יוני Na+ בנוזל הבין תאי', false));
   await shot('3-writing');
-  assert.equal(await page.textContent('#interim'), 'ריכוז יוני Na+ בנוזל הבין תאי');
+  assert.equal((await page.textContent('#interim')).trim(), 'ריכוז יוני Na+ בנוזל הבין תאי');
   await say('טעות', 'שורה חדשה', 'עוד טעות', 'פקודה מחק שורה', 'תיקון אבטיח טוב מי מפריע');
   assert.equal(await state(), 'standby');
   assert.equal(await page.textContent('#interim'), '');
@@ -330,6 +330,28 @@ test('toolbox: buttons and voice format the board; font and size are remembered'
   clean();
 });
 
+test('live strip marks understood commands before they run; missing prefix explains itself', async () => {
+  await start(); await say('עגבנייה');
+  await page.evaluate(() => window.rec().emit('הדם זורם אל הלב שורה חדשה', false));
+  assert.equal(await page.textContent('#interim .chip'), 'שורה חדשה');
+  assert.deepEqual(await board(), ['']);
+  await shot('11-live');
+  await say('הדם זורם אל הלב שורה חדשה', 'מחק שורה');
+  assert.deepEqual(await board(), ['הדם זורם אל הלב', 'מחק שורה']);
+  assert.match(await page.textContent('#modeHint'), /פקודה מחק שורה/);
+  await say('פקודה בטל', 'הדגש', 'שורה');
+  assert.deepEqual(await board(), ['הדם זורם אל הלב', '']);
+  clean();
+});
+
+test('log is copied to the folder', async () => {
+  await start(); await say('עגבנייה', 'שלום אבטיח');
+  await page.waitForTimeout(6500);
+  const name = readdirSync(DATA).find((f) => f.startsWith('log-'));
+  assert.ok(JSON.parse(readFileSync(join(DATA, name), 'utf8')).some((e) => e.type === 'close'));
+  clean();
+});
+
 test('boards by voice, limits, undo stays in its board, delete board', async () => {
   await start(); await say('עגבנייה', 'פקודה לוח חדש');
   assert.equal(await page.textContent('#boardPlace'), 'לוח 1 מתוך 1');
@@ -387,7 +409,7 @@ test('another computer: newer file wins, broken file is skipped, foreign request
   assert.equal(await code('data/lessons', { headers: { 'X-Kol-Board': '1', Origin: 'https://evil.example' } }), 403);
   assert.equal(await code('data/lesson-..%5Cx', { method: 'PUT', body: '{}', headers: { 'X-Kol-Board': '1' } }) >= 400, true);
   assert.equal(await code('data/other', { method: 'PUT', body: '{}', headers: { 'X-Kol-Board': '1' } }), 400);
-  assert.deepEqual(readdirSync(DATA).filter((f) => !/^(lesson-|settings)/.test(f)), []);
+  assert.deepEqual(readdirSync(DATA).filter((f) => !/^(lesson-|settings|log-)/.test(f)), []);
   clean();
 });
 
