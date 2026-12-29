@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>לוח קולי</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-state="off">
+
+<header class="status">
+  <div class="mode" role="status" aria-live="polite">
+    <span class="mode-name" id="modeName">כבוי</span>
+    <span class="mode-hint" id="modeHint"></span>
+  </div>
+  <div class="mic" id="mic" hidden>
+    <div class="meter" role="img" aria-label="עוצמת המיקרופון"><div class="meter-fill" id="meterFill"></div></div>
+    <bdi class="mic-name" id="micName"></bdi>
+  </div>
+  <div class="actions">
+    <button type="button" class="primary" id="power">הפעלת האזנה</button>
+    <button type="button" id="fullscreen">מסך מלא</button>
+    <button type="button" id="logToggle" aria-expanded="false" aria-controls="logPanel">יומן בדיקה</button>
+  </div>
+</header>
+
+<p class="notice" id="testNotice" hidden>מצב בדיקה: גם מה שנאמר בהמתנה נרשם ביומן. לא להשתמש מול תלמידים.</p>
+
+<div class="workspace">
+  <main class="board" id="board" aria-label="הלוח"></main>
+
+  <aside class="log" id="logPanel" aria-label="יומן בדיקה" hidden>
+    <div class="log-start">
+      <label for="testName">איזו בדיקה מתחילה?</label>
+      <select id="testName">
+        <option>1. פתיחה וסגירה</option>
+        <option>2. פקודות</option>
+        <option>3. הכתבה בעברית</option>
+        <option>4. מונחים, אנגלית ומספרים</option>
+        <option>5. עשר דקות שקט</option>
+        <option>6. ניתוק רשת ומיקרופון</option>
+        <option>7. הדמיית שיעור</option>
+        <option>8. בדיקה חופשית</option>
+      </select>
+      <button type="button" class="primary" id="startTest">התחלת בדיקה</button>
+    </div>
+    <label class="check"><input type="checkbox" id="testMode"> לרשום גם מה שנאמר בהמתנה (רק ללא תלמידים)</label>
+
+    <div class="log-actions">
+      <button type="button" class="primary" id="download">הורדת היומן</button>
+      <button type="button" id="clearBoard">ניקוי הלוח</button>
+      <button type="button" id="clearLog">ניקוי היומן</button>
+    </div>
+
+    <h2 id="summaryTitle">ספירה</h2>
+    <dl class="counts" id="counts"></dl>
+
+    <h2>אירועים אחרונים</h2>
+    <ol class="events" id="events"></ol>
+  </aside>
+</div>
+
+<div class="interim" id="interim" aria-hidden="true"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

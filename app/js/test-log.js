@@ -1,0 +1,78 @@
+// יומן הבדיקה. נשמר במחשב הזה בלבד, עד שמנקים אותו.
+const KEY = 'kol-board-log-v1';
+
+const EVENTS = {
+  'power-on': 'האזנה הופעלה', 'power-off': 'האזנה כובתה', ready: 'מוכן',
+  open: 'פתיחה', close: 'סגירה', write: 'נכתב', command: 'פקודה', standby: 'דיבור בהמתנה',
+  fault: 'תקלה', retry: 'ניסיון חיבור נכשל', recovered: 'התאוששות',
+  'session-start': 'חידוש האזנה', 'service-error': 'הודעת שגיאה מ-Chrome', recycle: 'אתחול האזנה תקועה',
+  'lost-interim': 'טקסט זמני שאבד', device: 'מיקרופון', visibility: 'לשונית',
+  'test-start': 'תחילת בדיקה', 'test-mode': 'רישום דיבור בהמתנה', 'board-clear': 'הלוח נוקה',
+};
+export const eventName = (type) => EVENTS[type] ?? type;
+
+const cell = (v) => {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+@]/.test(s)) s = `'${s}`; // שלא יתפרש כנוסחה באקסל
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+export function createTestLog({ onChange }) {
+  let entries = [];
+  let saveTimer = null;
+  let test = '';
+  try {
+    entries = JSON.parse(localStorage.getItem(KEY)) ?? [];
+    test = entries.at(-1)?.test ?? '';
+  } catch { entries = []; }
+
+  const save = () => {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    try { localStorage.setItem(KEY, JSON.stringify(entries)); } catch { /* אין מקום: היומן נשאר בזיכרון */ }
+  };
+  addEventListener('pagehide', save);
+
+  const add = (type, data = {}) => {
+    entries.push({ at: Date.now(), test, type, ...data });
+    saveTimer ??= setTimeout(save, 1000);
+    onChange();
+  };
+
+  return {
+    add,
+    get test() { return test; },
+    get entries() { return entries; },
+    startTest(name) { test = name; add('test-start', { detail: name }); },
+    clear() { entries = []; test = ''; save(); onChange(); },
+
+    // ספירה מאז תחילת הבדיקה האחרונה
+    summary() {
+      const from = entries.findLastIndex((e) => e.type === 'test-start');
+      const part = entries.slice(from + 1);
+      const count = (f) => part.filter(f).length;
+      const waits = part.filter((e) => ['open', 'close', 'command'].includes(e.type) && e.voiceMs > 0)
+        .map((e) => e.voiceMs).sort((a, b) => a - b);
+      return {
+        open: count((e) => e.type === 'open'),
+        close: count((e) => e.type === 'close'),
+        newLine: count((e) => e.type === 'command' && e.id === 'newLine'),
+        deleteLine: count((e) => e.type === 'command' && e.id === 'deleteLine'),
+        fault: count((e) => e.type === 'fault'),
+        waitMs: waits.length ? waits[Math.floor(waits.length / 2)] : null,
+      };
+    },
+
+    toCsv() {
+      const head = ['תאריך', 'שעה', 'בדיקה', 'אירוע', 'מצב', 'טקסט', 'פרטים', 'חלופות', 'ביטחון',
+        'אלפיות שנייה מסוף הדיבור', 'אלפיות שנייה מהעדכון הזמני האחרון'];
+      const rows = entries.map((e) => {
+        const d = new Date(e.at);
+        const time = `${d.toLocaleTimeString('he-IL', { hour12: false })}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+        return [d.toLocaleDateString('he-IL'), time, e.test, eventName(e.type), e.state, e.text, e.detail,
+          e.alternatives?.join(' | '), e.confidence?.toFixed?.(2), e.voiceMs, e.interimMs];
+      });
+      return '\uFEFF' + [head, ...rows].map((r) => r.map(cell).join(',')).join('\r\n');
+    },
+  };
+}
