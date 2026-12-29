@@ -10,7 +10,7 @@ import { createStore, newLesson } from './store.js';
 import { createSettingsPanel, renderLessons, renderStart, renderTools } from './panels.js';
 import { addToDictionary, createQuickFix } from './quick-fix.js';
 import { FONTS, SIZES, compactSettings, engineConfig, mergeSettings, spoken } from './settings.js';
-import { appendText, copyLines, fmtClass, printBoards } from './render.js';
+import { appendText, copyLines, fmtClass, picturesReady, printBoards } from './render.js';
 import { applyDictionary, words } from './text.js';
 import { ACCEPT, kindOf, readDocx, readImage, readText, refusal } from './insert.js';
 import { createImageTools } from './image-tools.js';
@@ -673,7 +673,12 @@ $('sizeDown').onclick = () => run('boardSmaller');
 const allBoards = () => docs.map((d, i) => ({ number: i + 1, lines: d.lines })).filter((b) => b.lines.some(hasContent));
 const thisBoard = () => [{ number: index + 1, lines: doc().lines }];
 const exportOr = (boards, fn) => (boards.some((b) => b.lines.some(hasContent)) ? fn(boards) : flash('אין עדיין מה להוציא'));
-const copy = (boards) => copyLines(boards.flatMap((b, i) => (i ? [...parseLines(null), ...b.lines] : b.lines)))
+async function copyBoards(boards) {
+  const lines = boards.flatMap((b, i) => (i ? [...parseLines(null), ...b.lines] : b.lines));
+  await picturesReady(lines);
+  return copyLines(lines);
+}
+const copy = (boards) => copyBoards(boards)
   .then(() => flash('הועתק. אפשר להדביק ב-Word'), () => flash('ההעתקה לא הצליחה. לחצו שוב'));
 $('printBoard').onclick = () => exportOr(thisBoard(), (b) => printBoards(lesson.name, b));
 $('printLesson').onclick = () => exportOr(allBoards(), (b) => printBoards(lesson.name, b));

@@ -34,16 +34,27 @@ export function appendText(parent, text, fmt = null) {
 
 // הנתונים של תמונות שכבר הוצגו, כדי שההעתקה ל-Word תכלול את התמונה עצמה ולא קישור
 const picData = new Map();
-async function keepData(id) {
-  if (picData.has(id)) return;
-  picData.set(id, '');
-  try {
-    const blob = await (await fetch(`/image/${id}`)).blob();
-    const reader = new FileReader();
-    reader.onload = () => picData.set(id, reader.result);
-    reader.readAsDataURL(blob);
-  } catch { picData.delete(id); }
+const picLoading = new Map();
+function keepData(id) {
+  if (picData.has(id)) return null;
+  if (!picLoading.has(id)) {
+    picLoading.set(id, (async () => {
+      try {
+        const r = await fetch(`/image/${id}`);
+        if (!r.ok) return;
+        const reader = new FileReader();
+        const read = new Promise((resolve) => { reader.onloadend = resolve; });
+        reader.readAsDataURL(await r.blob());
+        await read;
+        if (reader.result) picData.set(id, reader.result);
+      } catch { /* יישאר קישור */ } finally { picLoading.delete(id); }
+    })());
+  }
+  return picLoading.get(id);
 }
+// לפני העתקה: מחכים לתמונות שעוד נטענות, עד שלוש שניות (Chrome מרשה להעתיק רק זמן קצר אחרי הלחיצה)
+export const picturesReady = (lines) => Promise.race([
+  Promise.all(lines.filter((l) => l.pic).map((l) => keepData(l.pic.id))), new Promise((r) => setTimeout(r, 3000))]);
 
 function renderImage(div, line) {
   const { id, w, h, a } = line.pic;

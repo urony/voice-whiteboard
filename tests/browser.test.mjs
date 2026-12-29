@@ -657,8 +657,10 @@ test('add button: images are saved as files, shown, resized, moved, captioned, c
   assert.equal(await page.isVisible('#picTools'), false); await shot('22-caption');
   await say('הגדל תמונה'); await page.waitForTimeout(1500);
   await page.reload(); await pics(2); assert.equal((await board())[0], 'איור 1'); assert.equal(await page.getAttribute('.box-i', 'data-align'), 'c');
-  await page.waitForTimeout(500);
-  await page.click('.actions [data-panel=lessons]'); await page.click('#copyBoard'); await page.waitForTimeout(300);
+  await page.click('.actions [data-panel=lessons]');
+  await ctx.route('**/image/*', async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); }); // רשת איטית: ההעתקה מחכה לתמונות
+  await page.reload(); await pics(2); await page.click('.actions [data-panel=lessons]'); await page.click('#copyBoard');
+  await page.waitForFunction(() => /הועתק/.test(document.querySelector('#modeHint').textContent)); await ctx.unroute('**/image/*');
   const html = await page.evaluate(async () => { const [i] = await navigator.clipboard.read(); return (await i.getType('text/html')).text(); });
   assert.equal((html.match(/src="data:image\/(png|jpeg);base64/g) ?? []).length, 2);
   if (SHOTS) writeFileSync(`${SHOTS}/copy.html`, `<meta charset=utf-8>${html}`);
