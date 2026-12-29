@@ -32,9 +32,45 @@ export function appendText(parent, text, fmt = null) {
   }
 }
 
+// הנתונים של תמונות שכבר הוצגו, כדי שההעתקה ל-Word תכלול את התמונה עצמה ולא קישור
+const picData = new Map();
+async function keepData(id) {
+  if (picData.has(id)) return;
+  picData.set(id, '');
+  try {
+    const blob = await (await fetch(`/image/${id}`)).blob();
+    const reader = new FileReader();
+    reader.onload = () => picData.set(id, reader.result);
+    reader.readAsDataURL(blob);
+  } catch { picData.delete(id); }
+}
+
+function renderImage(div, line) {
+  const { id, w, h, a } = line.pic;
+  div.classList.add('box', 'box-i');
+  div.dataset.align = a;
+  const pic = document.createElement('div');
+  pic.className = 'pic';
+  pic.dataset.pic = id;
+  pic.contentEditable = 'false';
+  pic.style.width = `${line.n}%`;
+  const img = document.createElement('img');
+  Object.assign(img, { alt: line.text.trim() || 'תמונה', draggable: false, width: w, height: h });
+  img.onload = () => keepData(id);
+  img.onerror = () => { pic.classList.add('missing'); pic.title = 'קובץ התמונה עוד לא הגיע למחשב הזה. OneDrive אולי עדיין מסנכרן'; };
+  img.src = `/image/${id}`;
+  pic.append(img);
+  const cell = document.createElement('div');
+  cell.className = line.text ? 'cell' : 'cell blank';
+  if (line.text) appendText(cell, line.text, line.fmt); else cell.append(document.createElement('br'));
+  div.append(pic, cell);
+  return div;
+}
+
 export function renderLine(line) {
   const div = document.createElement('div');
   div.className = 'line';
+  if (line.pic) return renderImage(div, line);
   if (line.box) {
     div.classList.add('box', `box-${line.box}`);
     if (line.box === 't') div.style.setProperty('--n', line.n);
@@ -88,12 +124,18 @@ export function toHtml(lines) {
   let out = '';
   lines.forEach((l, i) => {
     const prev = lines[i - 1];
-    if (l.box && prev?.box && !(l.box === 't' && prev.box === 't')) out += `<p style="margin:0;font-size:6pt">&nbsp;</p>`; // אחרת Word מדביק אותן
+    if (l.box && !l.pic && prev?.box && !prev.pic && !(l.box === 't' && prev.box === 't')) out += `<p style="margin:0;font-size:6pt">&nbsp;</p>`; // אחרת Word מדביק אותן
     if (l.box === 't') {
       const first = lines[i - 1]?.box !== 't';
       if (first) out += TABLE;
       out += `<tr>${cells(l).map((c) => cellHtml(l, c, EDGE + (first ? ';background:#e6eaf0;font-weight:bold' : ''))).join('')}</tr>`;
       if (lines[i + 1]?.box !== 't') out += '</table>';
+    } else if (l.pic) {
+      const w = Math.round(l.n * 6); // רוחב הטקסט בדף A4 הוא כ-600 פיקסלים
+      const align = { s: 'right', c: 'center', e: 'left' }[l.pic.a];
+      const src = picData.get(l.pic.id) || `${location.origin}/image/${l.pic.id}`;
+      out += `<p dir="rtl" align="${align}" style="margin:0;text-align:${align}"><img src="${src}" width="${w}" height="${Math.round(w * l.pic.h / l.pic.w)}" alt="${esc(l.text.trim())}"></p>`;
+      if (l.text.trim()) out += `<p dir="rtl" align="${align}" style="${P};text-align:${align}">${runsHtml(l)}</p>`;
     } else if (l.box) {
       const arrow = `<td align="center"><p style="${P}">${l.box === 'f' ? '←' : '↓'}</p></td>`;
       const list = cells(l).map((c) => cellHtml(l, c, EDGE));
@@ -135,5 +177,7 @@ export function printBoards(name, boards) {
   const title = document.title;
   document.title = name.replace(/[\\/:*?"<>|]/g, '-');
   addEventListener('afterprint', () => { document.title = title; root.replaceChildren(); }, { once: true });
-  window.print();
+  const pics = [...root.querySelectorAll('img')];
+  if (pics.length) Promise.allSettled(pics.map((i) => i.decode())).then(() => window.print()); // לא מדפיסים לפני שהתמונות נטענו
+  else window.print();
 }

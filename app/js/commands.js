@@ -64,6 +64,13 @@ export const COMMANDS = [
   { id: 'step', group: 'תרשים זרימה', phrases: ['שלב הבא', 'השלב הבא'], op: ['nextCell'] },
   { id: 'flowEnd', group: 'תרשים זרימה', phrases: ['סוף תרשים', 'סוף התרשים', 'סיום תרשים', 'צא מהתרשים'], op: ['endBox'] },
 
+  { id: 'picBigger', group: 'תמונה', phrases: ['הגדל תמונה', 'תמונה גדולה יותר'], op: ['resizeImage', 1] },
+  { id: 'picSmaller', group: 'תמונה', phrases: ['הקטן תמונה', 'תמונה קטנה יותר'], op: ['resizeImage', -1] },
+  { id: 'picRight', group: 'תמונה', phrases: ['תמונה לימין'], op: ['alignImage', 's'] },
+  { id: 'picCenter', group: 'תמונה', phrases: ['תמונה למרכז', 'תמונה באמצע'], op: ['alignImage', 'c'] },
+  { id: 'picLeft', group: 'תמונה', phrases: ['תמונה לשמאל'], op: ['alignImage', 'e'] },
+  { id: 'picDelete', prefixed: true, group: 'תמונה', phrases: ['מחק תמונה'], op: ['deleteImage'] },
+
   { id: 'boardBigger', group: 'כל הלוח', phrases: ['כל הלוח גדול יותר'], op: ['size', 1] },
   { id: 'boardSmaller', group: 'כל הלוח', phrases: ['כל הלוח קטן יותר'], op: ['size', -1] },
 

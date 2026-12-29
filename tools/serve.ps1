@@ -6,8 +6,11 @@ $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\app'))
 $data = if ($env:KOLBOARD_DATA) { $env:KOLBOARD_DATA } else { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\שיעורים')) }
 $logs = if ($env:KOLBOARD_DATA) { $env:KOLBOARD_DATA } else { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\יומני בדיקה')) }
 [void][IO.Directory]::CreateDirectory($data)
+$images = Join-Path $data 'תמונות'
 [void][IO.Directory]::CreateDirectory($logs)
-$types = @{ '.html'='text/html; charset=utf-8'; '.js'='text/javascript; charset=utf-8'; '.css'='text/css; charset=utf-8'; '.ttf'='font/ttf'; '.txt'='text/plain; charset=utf-8' }
+[void][IO.Directory]::CreateDirectory($images)
+$types = @{ '.html'='text/html; charset=utf-8'; '.js'='text/javascript; charset=utf-8'; '.css'='text/css; charset=utf-8'; '.ttf'='font/ttf'; '.txt'='text/plain; charset=utf-8'; '.png'='image/png'; '.jpg'='image/jpeg'; '.gif'='image/gif' }
+$imageName = '^[a-z0-9-]{6,60}\.(png|jpg|gif)$'
 
 function Show-Message($text) {
   Add-Type -AssemblyName System.Windows.Forms
@@ -85,8 +88,24 @@ while ($idle -lt 600) {                       # עשר דקות בלי לוח פ
         $req.InputStream.CopyTo($body)
         $target = if ($name -eq 'log') { Join-Path $logs "log-$env:COMPUTERNAME.json" } else { Join-Path $data "$name.json" }
         Write-DataFile $target $body.ToArray()
+      } elseif ($req.HttpMethod -eq 'PUT' -and $name.StartsWith('image/') -and $name.Substring(6) -cmatch $imageName -and $req.ContentLength64 -gt 0 -and $req.ContentLength64 -le 30MB) {
+        $body = New-Object IO.MemoryStream
+        $req.InputStream.CopyTo($body)
+        Write-DataFile (Join-Path $images $name.Substring(6)) $body.ToArray()
       } else {
         $res.StatusCode = 400
+      }
+    } elseif ($path.StartsWith('/image/')) {
+      $name = $path.Substring(7)
+      $file = Join-Path $images $name
+      $res.Headers['Cross-Origin-Resource-Policy'] = 'same-origin' # אתר אחר אינו יכול להציג את התמונות
+      if ($name -cmatch $imageName -and (Test-Path -LiteralPath $file -PathType Leaf)) {
+        $bytes = [IO.File]::ReadAllBytes($file)
+        $res.ContentType = $types[[IO.Path]::GetExtension($file)]
+        $res.Headers['Cache-Control'] = 'private, max-age=31536000, immutable'
+      } else {
+        $res.StatusCode = 404
+        $bytes = [Text.Encoding]::ASCII.GetBytes('not found')
       }
     } else {
       if ($path -eq '/') { $path = '/index.html' }

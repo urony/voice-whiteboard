@@ -42,7 +42,7 @@ body[data-state="fault"] {
 .pen { background: #ffffff; color: var(--ink); border: 2px solid var(--ink); border-radius: 6px; padding: 0 12px; height: 44px; min-width: 64px; font-size: 20px; line-height: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .pen-tools { display: flex; align-items: center; gap: 6px; }
 .pen-tools button { height: 44px; min-width: 44px; padding: 0 8px; font-size: 20px; line-height: 1; border: 2px solid var(--ink); border-radius: 6px; background: #ffffff; color: var(--ink); cursor: pointer; }
-.pen-tools .sw { width: 44px; padding: 0; background: currentColor; }
+.pen-tools .sw { width: 44px; padding: 0; background: currentColor; box-shadow: inset 0 0 0 3px #ffffff; }
 .pen-tools .sw[data-color="0"] { color: #14181f; }
 .pen-tools .sw[data-color="1"] { color: #c4161c; }
 .pen-tools .sw[data-color="2"] { color: #1747c4; }
@@ -104,6 +104,22 @@ button.primary:hover, button[aria-expanded="true"]:hover { background: #343c4a; 
 .box-t .cell { border: 2px solid var(--ink); margin: 0 0 -2px -2px; padding: .12em .5em; }
 .box-t:first-child .cell, #print header + .box-t .cell, .line:not(.box-t) + .box-t .cell { background: #e6eaf0; font-weight: 700; }
 .box-t + .line:not(.box-t), .line + .box-f, .line + .box-v { margin-top: .3em; }
+
+/* תמונה בשורה משלה, והכיתוב מתחתיה */
+.box-i { display: flex; flex-direction: column; align-items: flex-start; padding-block: .2em; }
+.box-i[data-align="c"] { align-items: center; text-align: center; }
+.box-i[data-align="e"] { align-items: flex-end; text-align: end; }
+.pic { cursor: pointer; user-select: none; line-height: 0; max-width: 100%; }
+.pic img { width: 100%; height: auto; }
+.pic.missing { border: 2px dashed var(--ink); line-height: 1.5; font-size: 18px; }
+.box-i .blank { font-size: .5em; }
+.pic-frame { position: absolute; z-index: 1; outline: 4px solid #ff8a00; pointer-events: none; }
+.pic-grip { position: absolute; bottom: -14px; left: -14px; width: 28px; height: 28px; background: #ff8a00; border: 3px solid #ffffff; box-shadow: 0 0 0 2px var(--ink); border-radius: 50%; pointer-events: auto; cursor: nesw-resize; touch-action: none; }
+.pic-frame[data-align="e"] .pic-grip { left: auto; right: -14px; cursor: nwse-resize; }
+.pic-tools { position: fixed; z-index: 2; display: flex; gap: 4px; background: #ffffff; border: 2px solid var(--ink); border-radius: 8px; padding: 5px; }
+.pic-tools button { padding: 4px 11px; }
+.pic-tools [aria-pressed="true"] { background: #ffe9a8; }
+.board.dropping { box-shadow: inset 0 0 0 8px #ff8a00; }
 
 /* תרשים זרימה: תיבות וחצים. החץ שייך לתיבה שאחריו. */
 .box-f, .box-v { display: flex; flex-wrap: wrap; gap: .5em 2em; padding-block: .3em; }
@@ -188,6 +204,8 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 700; }
   #print section { break-after: page; }
   #print section:last-child { break-after: auto; }
   .box { break-inside: avoid; }
+  #print .pic img { max-height: 200mm; object-fit: contain; }
+  #print .blank { display: none; }
   #print header { font-size: 10pt; padding-bottom: 2mm; margin-bottom: 5mm; border-bottom: 1px solid var(--ink); }
   * { print-color-adjust: exact; }
 }

@@ -3,7 +3,7 @@
 import { BOLD, UNDERLINE, cells, toPlain } from './board-doc.js';
 import { renderLine, toHtml } from './render.js';
 
-export function createBoardView(scroller, { onEdit, onSave }) {
+export function createBoardView(scroller, { onEdit, onSave, onFiles = () => {}, onRender = () => {} }) {
   const page = document.createElement('div');
   page.className = 'page';
   page.contentEditable = 'true';
@@ -25,7 +25,7 @@ export function createBoardView(scroller, { onEdit, onSave }) {
     if (!l.box) return { el: div, start: 0, end: l.text.length };
     const all = cells(l);
     const i = all.findIndex((c) => col <= c.end);
-    return { el: div.children[i], ...all[i] };
+    return { el: div.querySelectorAll(':scope > .cell')[i], ...all[i] };
   }
 
   /* מיקום במסמך <-> מיקום בדף */
@@ -129,6 +129,7 @@ export function createBoardView(scroller, { onEdit, onSave }) {
     shown = lines;
     writeSelection();
     placeCaret(scroll);
+    onRender();
   }
 
   const did = () => { render(); onEdit(); };
@@ -191,6 +192,14 @@ export function createBoardView(scroller, { onEdit, onSave }) {
   });
   page.addEventListener('dragstart', (e) => e.preventDefault());
   page.addEventListener('drop', (e) => e.preventDefault());
+  // צילום מסך או קובץ שהועתק. Word מצרף לטקסט גם תמונה שלו, ולכן כשיש טקסט מדביקים אותו
+  page.addEventListener('paste', (e) => {
+    const files = [...e.clipboardData.files];
+    if (!files.length || e.clipboardData.getData('text/plain').trim()) return;
+    e.preventDefault();
+    readSelection();
+    onFiles(files);
+  });
 
   page.addEventListener('keydown', (e) => {
     readSelection();

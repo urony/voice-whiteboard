@@ -36,14 +36,14 @@ before(async () => {
 });
 after(async () => { await browser.close(); server.kill(); rmSync(DATA, { recursive: true, force: true }); });
 beforeEach(async () => {
-  for (const f of readdirSync(DATA)) rmSync(join(DATA, f));
+  for (const f of readdirSync(DATA)) { if (f !== 'תמונות') rmSync(join(DATA, f)); else for (const p of readdirSync(join(DATA, f))) rmSync(join(DATA, f, p)); }
   ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, permissions: ['microphone', 'clipboard-read', 'clipboard-write'] });
   page = await newPage();
   await page.goto(URL_);
 });
 async function newPage() {
   const page = await ctx.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(5000); page.setDefaultNavigationTimeout(20000);
   errors = []; external = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -187,6 +187,8 @@ test('network fault: indication, one sound, growing delays, returns to standby',
 
 test('five minute limit of Chrome: renewed in a quiet moment, never a fault', async () => {
   await page.clock.install();
+  // הצפצופים של המיקרופון המדומה נספרים בשעון המואץ כדיבור שלא זוהה, ולכן כאן יש שקט
+  await page.addInitScript(() => { for (const n of ['getFloatTimeDomainData', 'getByteTimeDomainData']) AnalyserNode.prototype[n] = (a) => a.fill(n[3] === 'B' ? 128 : 0); });
   await page.goto(URL_); // כדי שגם הבודק הפנימי ירוץ לפי השעון המדומה
   await page.click('#power');
   const run = async (sec) => { for (let i = 0; i < sec; i += 5) { await page.clock.runFor(5000); if (i % 50 === 0) await say('מילה'); } };
@@ -540,7 +542,7 @@ test('another computer: newer file wins, broken file is skipped, foreign request
   assert.equal(await code('data/lessons', { headers: { 'X-Kol-Board': '1', Origin: 'https://evil.example' } }), 403);
   assert.equal(await code('data/lesson-..%5Cx', { method: 'PUT', body: '{}', headers: { 'X-Kol-Board': '1' } }) >= 400, true);
   assert.equal(await code('data/other', { method: 'PUT', body: '{}', headers: { 'X-Kol-Board': '1' } }), 400);
-  assert.deepEqual(readdirSync(DATA).filter((f) => !/^(lesson-|settings|log-)/.test(f)), []);
+  assert.deepEqual(readdirSync(DATA).filter((f) => !/^(lesson-|settings|log-|תמונות)/.test(f)), []);
   clean();
 });
 
@@ -629,4 +631,72 @@ test('pen tools: color, bold, underline and size next to the sample, on a select
   assert.equal(await page.inputValue('#penSize'), '3');
   await page.keyboard.press('Control+z');
   clean();
+});
+
+const fixture = (n) => fileURLToPath(new URL(`./fixtures/${n}`, import.meta.url));
+const images = () => readdirSync(join(DATA, 'תמונות'));
+const pics = (n) => page.waitForFunction((k) => { const p = [...document.querySelectorAll('.page .pic img')]; return p.length === k && p.every((i) => i.complete && i.naturalWidth); }, n);
+
+test('add button: images are saved as files, shown, resized, moved, captioned, copied, printed, kept on reload', async () => {
+  await start(); await say('עגבנייה', 'מבנה הנפרון');
+  await page.setInputFiles('#addFile', [fixture('drawing.png'), fixture('photo.jpg')]); await pics(2);
+  await say('המשך ההכתבה'); assert.deepEqual(await board(), ['מבנה הנפרון', '', '', 'המשך ההכתבה']);
+  assert.equal(images().length, 2); assert.ok(images().some((f) => f.endsWith('.jpg')) && images().some((f) => f.endsWith('.png')));
+  assert.equal(await page.$eval('.pic img[src$=jpg]', (i) => i.naturalWidth), 2400);
+  await shot('20-images');
+  const first = page.locator('.page .pic').first(); const width = async () => (await first.boundingBox()).width;
+  await first.scrollIntoViewIfNeeded(); await first.click(); assert.ok(await page.isVisible('#picTools'));
+  const w = await width(); await page.click('[data-pic=bigger]'); assert.ok(await width() > w); await page.click('[data-pic=smaller]');
+  await shot('21-picked');
+  const g = await page.locator('.pic-grip').boundingBox();
+  await page.mouse.move(g.x + 14, g.y + 14); await page.mouse.down(); await page.mouse.move(g.x + 214, g.y + 60, { steps: 4 }); await page.mouse.up();
+  assert.ok(Math.abs(w - 200 - await width()) < 20, `drag: ${w} -> ${await width()}`);
+  await page.click('[data-align=c]'); assert.equal(await page.getAttribute('.box-i', 'data-align'), 'c');
+  await page.click('[data-pic=up]'); assert.deepEqual(await board(), ['', 'מבנה הנפרון', '', 'המשך ההכתבה']);
+  await page.click('[data-pic=caption]'); await page.keyboard.type('איור 1'); assert.equal((await board())[0], 'איור 1');
+  assert.equal(await page.isVisible('#picTools'), false); await shot('22-caption');
+  await say('הגדל תמונה'); await page.waitForTimeout(1500);
+  await page.reload(); await pics(2); assert.equal((await board())[0], 'איור 1'); assert.equal(await page.getAttribute('.box-i', 'data-align'), 'c');
+  await page.waitForTimeout(500);
+  await page.click('.actions [data-panel=lessons]'); await page.click('#copyBoard'); await page.waitForTimeout(300);
+  const html = await page.evaluate(async () => { const [i] = await navigator.clipboard.read(); return (await i.getType('text/html')).text(); });
+  assert.equal((html.match(/src="data:image\/(png|jpeg);base64/g) ?? []).length, 2);
+  if (SHOTS) writeFileSync(`${SHOTS}/copy.html`, `<meta charset=utf-8>${html}`);
+  await page.evaluate(() => { window.print = () => { window.ready = [...document.querySelectorAll('#print img')].every((i) => i.complete && i.naturalWidth); }; });
+  await page.click('#printBoard'); await page.waitForFunction(() => window.ready === true);
+  if (SHOTS) await page.pdf({ preferCSSPageSize: true, path: `${SHOTS}/images.pdf` });
+  await page.evaluate(() => dispatchEvent(new Event('afterprint'))); await page.click('.actions [data-panel=lessons]');
+  await first.click(); await page.keyboard.press('Delete'); await pics(1); await page.keyboard.press('Control+z'); await pics(2);
+  clean();
+});
+
+test('add button: Word and text files, pasted screenshot, dropped file, refusals', async () => {
+  await page.click('.page'); await page.setInputFiles('#addFile', fixture('sample.docx'));
+  await page.waitForFunction(() => document.querySelector('.box-t'));
+  assert.deepEqual(await board(), ['מבנה הנפרון', 'הדם מסתנן בפקעית ומכיל CO2', '1. סינון', '2. ספיגה חוזרת', '• הפרשה', 'חלק\tתפקיד\tחומר', 'לולאת הנלה\tריכוז השתן\tNa+', 'סיכום']);
+  assert.equal(await page.textContent('.line:nth-child(2) .b'), 'פקעית'); assert.equal(await page.textContent('.line:nth-child(2) .sub'), '2');
+  await shot('23-word'); await page.keyboard.type(' ועוד'); assert.equal((await board()).at(-1), 'סיכום ועוד');
+  const old = Buffer.from([0xf9, 0xec, 0xe5, 0xed]); // "שלום" בקידוד הישן של Windows
+  await page.setInputFiles('#addFile', { name: 'a.txt', mimeType: 'text/plain', buffer: old });
+  await page.waitForFunction(() => [...document.querySelectorAll('.line')].at(-1).textContent === 'שלום');
+  const give = (type, target) => page.evaluate(async ([t, sel]) => {
+    const c = Object.assign(document.createElement('canvas'), { width: 60, height: 40 }); c.getContext('2d').fillRect(0, 0, 60, 40);
+    const d = new DataTransfer(); d.items.add(new File([await new Promise((r) => c.toBlob(r))], 'image.png', { type: 'image/png' }));
+    const e = t === 'paste' ? new ClipboardEvent(t, { clipboardData: d, bubbles: true, cancelable: true }) : new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true });
+    document.querySelector(sel).dispatchEvent(e); return e.defaultPrevented;
+  }, [type, target]);
+  assert.ok(await give('paste', '.page')); await pics(1); assert.ok(await give('drop', '.page')); await pics(2); assert.ok(await give('drop', '.status')); await pics(3);
+  for (const [name, why] of [['a.pdf', /Win\+Shift\+S/], ['a.doc', /docx/], ['a.docx', /פגום/], ['a.png', /אינו מצליח/], ['e.txt', /ריק/]]) {
+    await page.setInputFiles('#addFile', { name, mimeType: '', buffer: Buffer.from(name === 'e.txt' ? ' ' : 'nothing useful in this file') });
+    await page.waitForFunction((r) => new RegExp(r).test(document.querySelector('#modeHint').textContent), why.source);
+  }
+  await pics(3); clean();
+});
+
+test('images: the server accepts only the board itself and only valid names', async () => {
+  const put = (name, headers = { 'X-Kol-Board': '1' }) => fetch(`${URL_}data/image/${name}`, { method: 'PUT', body: 'x', headers }).then((r) => r.status);
+  assert.equal(await put('abc-123.png', {}), 403); assert.equal(await put('abc-123.png', { 'X-Kol-Board': '1', Origin: 'http://evil.example' }), 403);
+  assert.equal(await put('abc-123.exe'), 400); assert.equal(await put('..%5Cabc-123.png'), 400); assert.equal(await put('abc-123.png'), 200);
+  assert.equal((await fetch(`${URL_}image/abc-123.png`)).status, 200); assert.equal((await fetch(`${URL_}image/..%5Csettings.json`)).status, 404); assert.equal((await fetch(`${URL_}image/none-000.png`)).status, 404);
+  assert.deepEqual(images(), ['abc-123.png']);
 });

@@ -34,6 +34,7 @@
   </div>
   <div class="actions">
     <button type="button" class="primary" id="power">הפעלת האזנה</button>
+    <button type="button" id="add" title="הוספת תמונה, קובץ טקסט או מסמך Word מהמחשב">הוספה</button>
     <button type="button" data-panel="tools">ארגז פקודות</button>
     <button type="button" data-panel="lessons">שיעורים</button>
     <button type="button" data-panel="settings">הגדרות</button>
@@ -54,6 +55,7 @@
       <dt>F2</dt><dd>פתיחה וסגירה של כתיבה. אפשר לבחור מקש אחר בהגדרות</dd>
       <dt>PageDown, PageUp</dt><dd>הלוח הבא והקודם. כך עובד גם שלט מצגות</dd>
       <dt>לחיצה על הטקסט, חיצים, Home, End, Delete</dt><dd>עריכה במקלדת, גם בזמן שהלוח כותב. ההכתבה נכנסת במקום שבו עומד הסמן</dd>
+      <dt>Ctrl + V</dt><dd>הדבקה של טקסט או של תמונה, גם של צילום מסך (Win + Shift + S)</dd>
       <dt>Tab</dt><dd>הטור הבא, התא הבא או השלב הבא</dd>
       <dt>Ctrl + B, Ctrl + U</dt><dd>בולד, קו תחתון</dd>
       <dt>Ctrl + Z, Ctrl + Y</dt><dd>ביטול, החזרה</dd>
@@ -153,6 +155,18 @@
 </footer>
 
 <div id="print" aria-hidden="true"></div>
+<input type="file" id="addFile" multiple hidden>
+<div id="picTools" class="pic-tools" role="toolbar" aria-label="כלים לתמונה" hidden>
+  <button type="button" data-pic="smaller" title="הקטנה" aria-label="הקטנת התמונה">−</button>
+  <button type="button" data-pic="bigger" title="הגדלה" aria-label="הגדלת התמונה">+</button>
+  <button type="button" data-align="s">ימין</button>
+  <button type="button" data-align="c">מרכז</button>
+  <button type="button" data-align="e">שמאל</button>
+  <button type="button" data-pic="up" title="שורה אחת למעלה" aria-label="הזזת התמונה למעלה">↑</button>
+  <button type="button" data-pic="down" title="שורה אחת למטה" aria-label="הזזת התמונה למטה">↓</button>
+  <button type="button" data-pic="caption" title="כתיבת טקסט מתחת לתמונה">כיתוב</button>
+  <button type="button" data-pic="delete">מחיקה</button>
+</div>
 <div id="fix" class="fix" hidden>
   <button type="button">תיקון המילה</button>
   <form hidden>

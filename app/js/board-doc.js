@@ -23,12 +23,19 @@ const HISTORY = 200;
 
 // box: שורה מיוחדת שתאיה מופרדים בטאב. 't' שורת טבלה עם n תאים, 'f' תרשים לרוחב, 'v' תרשים לאורך.
 // כך עיצוב, סמן, ביטול ושמירה פועלים בה כמו בכל שורה אחרת.
-const make = (text = '', fmt = [], indent = 0, box = '', n = 0) => ({ text, fmt, indent, box, n });
-const cut = (l, from, to = l.text.length) => make(l.text.slice(from, to), l.fmt.slice(from, to), l.indent, l.box, l.n);
-const join = (a, b) => make(a.text + b.text, [...a.fmt, ...b.fmt], a.indent, a.box, a.n);
+// 'i' תמונה: הטקסט של השורה הוא הכיתוב שמתחתיה, n הרוחב באחוזים, ו-pic שם הקובץ, המידות והיישור (s ימין, c מרכז, e שמאל).
+const make = (text = '', fmt = [], indent = 0, box = '', n = 0, pic = null) => ({ text, fmt, indent, box, n, pic });
+const cut = (l, from, to = l.text.length) => make(l.text.slice(from, to), l.fmt.slice(from, to), l.indent, l.box, l.n, l.pic);
+const join = (a, b) => make(a.text + b.text, [...a.fmt, ...b.fmt], a.indent, a.box, a.n, a.pic);
 const tabs = (t) => t.split('\t').length - 1;
 const blankRow = (n) => make('\t'.repeat(n - 1), Array(n - 1).fill(0), 0, 't', n);
-const isBlank = (l) => !l.text.trim();
+const isBlank = (l) => !l.text.trim() && !l.pic;
+export const hasContent = (l) => !isBlank(l);
+export const IMAGE_NAME = /^[a-z0-9-]{6,60}\.(png|jpg|gif)$/;
+const MIN_WIDTH = 10;
+const clampWidth = (n) => Math.max(MIN_WIDTH, Math.min(100, Math.round(n) || 50));
+const makeImage = ({ id, w, h, a }, n, text = '', fmt = []) => make(text, fmt, 0, 'i', clampWidth(n),
+  { id, w: Math.max(1, w | 0), h: Math.max(1, h | 0), a: ['s', 'c', 'e'].includes(a) ? a : 's' });
 
 // בשורת טבלה יש תמיד בדיוק n תאים, גם אחרי מחיקה או הדבקה
 function fixRow(l) {
@@ -66,11 +73,12 @@ export function lineRuns(line) {
 }
 
 export const toPlain = (lines) => lines.map((l) => '\t'.repeat(l.indent)
-  + (l.box === 'f' || l.box === 'v' ? l.text.replace(/\t/g, ' ← ') : l.text)).join('\n');
+  + (l.box === 'f' || l.box === 'v' ? l.text.replace(/\t/g, ' ← ') : l.pic ? `[תמונה${l.text.trim() ? `: ${l.text.trim()}` : ''}]` : l.text)).join('\n');
 
 export function parseLines(saved) {
   if (!Array.isArray(saved) || !saved.length) return [make()];
-  return saved.map(({ i = 0, r = [], b = '', n = 0 }) => {
+  return saved.map(({ i = 0, r = [], b = '', n = 0, p = null }) => {
+    if (b === 'i' && IMAGE_NAME.test(p?.id)) return r.reduce((l, [text, f]) => join(l, styled(String(text).replace(/\t/g, ' '), f | 0)), makeImage(p, n));
     const box = ['t', 'f', 'v'].includes(b) ? b : '';
     const cols = box === 't' ? Math.max(1, Math.min(MAX_COLS, n | 0)) : 0;
     return fixRow(r.reduce((l, [text, f]) => join(l, styled(String(text), f | 0)), make('', [], i | 0, box, cols)));
@@ -117,6 +125,8 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
   }
 
   function splice(start, end, pieces) {
+    // סימון שנגמר בתחילת שורה של תמונה אינו כולל את התמונה עצמה
+    if (start.line !== end.line && !end.col && lines[end.line].pic) end = { line: end.line - 1, col: lines[end.line - 1].text.length };
     let head = cut(lines[start.line], 0, start.col);
     let tail = cut(lines[end.line], end.col);
     const out = [...pieces];
@@ -153,8 +163,8 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
     let a = at;
     let b = at;
     if (lines[at].box === 't') {
-      while (a > 0 && lines[a - 1].box === 't') a--;
-      while (b < lines.length - 1 && lines[b + 1].box === 't') b++;
+      while (a > 0 && lines[a - 1].box === 't' && lines[a - 1].n === lines[at].n) a--;
+      while (b < lines.length - 1 && lines[b + 1].box === 't' && lines[b + 1].n === lines[at].n) b++;
     }
     return [a, b];
   }
@@ -217,6 +227,29 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
     for (let i = from; i < lines.length && numOf(lines[i]); i++) setNumber(i, ++n);
   }
 
+  /* תמונות */
+  // לפי שם. בלי שם: התמונה שהסמן בה, אחריה האחרונה שלפניו, ואחריה הראשונה שאחריו
+  function findImage(id) {
+    if (id) return lines.findIndex((l) => l.pic?.id === id);
+    for (let i = sel.focus.line; i >= 0; i--) if (lines[i].pic) return i;
+    return lines.findIndex((l) => l.pic);
+  }
+  function patchImage(id, fn) {
+    const i = findImage(id);
+    if (i === -1) return false;
+    const was = lines[i];
+    const next = fn(was);
+    if (next.n === was.n && next.pic.a === was.pic.a) return null; // נמצאה, ואין מה לשנות
+    return edit(() => { replaceLine(i, next); return true; });
+  }
+  function dropImage(i) {
+    const { line } = sel.focus;
+    const at = { ...sel.focus };
+    swap(i, i, lines.length === 1 ? [make()] : []);
+    if (line === i) { const to = Math.min(i, lines.length - 1); setCursor({ line: to, col: 0 }); }
+    else setCursor(line > i ? { ...at, line: line - 1 } : at);
+  }
+
   function restore(from, to) {
     if (!from.length) return false;
     to.push(snapshot());
@@ -232,7 +265,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
     get cursor() { return { ...sel.focus }; },
     get pen() { return pen; },
     get collapsed() { return collapsed(); },
-    get isEmpty() { return lines.every((l) => !l.text.trim()); },
+    get isEmpty() { return lines.every(isBlank); },
 
     select(anchor, focus = anchor) {
       const fix = (p) => {
@@ -350,6 +383,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
         const { text, indent, box } = lines[p.line];
         const edge = dir < 0 ? p.col === 0 : p.col === text.length;
         const beside = lines[p.line + dir];
+        if (box === 'i' && edge) { if (!text) dropImage(p.line); return; } // כיתוב ריק: התמונה עצמה נמחקת
         if (box === 't' && (edge || text[dir < 0 ? p.col - 1 : p.col] === '\t')) {
           if (dir > 0) return; // תא אינו נמחק, רק תוכנו
           if (!edge) { setCursor({ line: p.line, col: p.col - 1 }); return; }
@@ -412,6 +446,10 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
         const { line } = sel.focus;
         const { box, n } = lines[line];
         const removed = lines[line].text.replace(/\t/g, ' ').trim() && lines[line].text;
+        if (box === 'i') { // קודם הכיתוב, ואחריו התמונה
+          if (removed) { replaceLine(line, cut(lines[line], 0, 0)); setCursor({ line, col: 0 }); } else dropImage(line);
+          return removed || 'תמונה';
+        }
         if (box) {
           if (box === 't' && removed) swap(line, line, [blankRow(n)]);
           else if (box === 't' && group()[0] !== group()[1]) swap(line, line, []);
@@ -454,7 +492,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
     startTable(n) { return edit(() => { insertBox([blankRow(n), blankRow(n)]); return true; }); },
     startFlow(kind) { return edit(() => { insertBox([make('', [], 0, kind)]); return true; }); },
     nextCell() {
-      if (!here().box) return false;
+      if (!here().box || here().pic) return false;
       return edit(() => {
         const { line, col } = sel.focus;
         const { text, box } = lines[line];
@@ -469,7 +507,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
       });
     },
     prevCell() {
-      if (!here().box) return false;
+      if (!here().box || here().pic) return false;
       const { line, col } = sel.focus;
       const i = col ? lines[line].text.lastIndexOf('\t', col - 1) : -1;
       if (i !== -1) setCursor({ line, col: i });
@@ -514,7 +552,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
           return true;
         });
       }
-      if (here().box) return false;
+      if (here().box && !here().pic) return false;
       setCursor({ line: sel.focus.line, col: here().text.length });
       this.newLine({ trim: false });
       return true;
@@ -561,6 +599,54 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
       if (collapsed()) return pen;
       const [s] = ordered();
       return lines[s.line].fmt[s.col] ?? pen;
+    },
+    /* תמונות וטקסט מקובץ */
+    // נכנסת בשורה משלה, והסמן עובר לשורה שאחריה כדי שההכתבה תימשך
+    insertImage(pic, n) {
+      return edit(() => { insertBox([makeImage(pic, n)]); leave(); return true; });
+    },
+    insertLines(saved) {
+      return edit(() => {
+        const list = parseLines(saved).map((l) => ({ ...l, fmt: l.fmt.map((f) => f | (pen & FONT)) }));
+        if (here().box) leave();
+        const { line } = sel.focus;
+        const fresh = isBlank(lines[line]);
+        const first = fresh ? line : line + 1;
+        if (list[0].box === 't' && lines[first - 1]?.box === 't') list.unshift(make());
+        let end = first + list.length - 1;
+        const after = lines[line + 1];
+        if (list.at(-1).box) { end += 1; if (!after || after.box || !isBlank(after)) list.push(make()); }
+        swap(first, line, list); // בשורה כתובה: first גדול מ-line, ולכן שום שורה אינה מוחלפת
+        setCursor({ line: end, col: lines[end].text.length });
+        return true;
+      });
+    },
+    image(id) {
+      const line = findImage(id);
+      if (line === -1) return null;
+      const { pic, n, text } = lines[line];
+      return { ...pic, line, width: n, align: pic.a, caption: text };
+    },
+    setImageWidth: (n, id) => patchImage(id, (l) => ({ ...l, n: clampWidth(n) })),
+    resizeImage: (by, id) => patchImage(id, (l) => ({ ...l, n: clampWidth(l.n + by * 10) })),
+    alignImage: (a, id) => patchImage(id, (l) => ({ ...l, pic: { ...l.pic, a } })),
+    deleteImage(id) {
+      const i = findImage(id);
+      return i !== -1 && edit(() => { dropImage(i); return true; });
+    },
+    // שורה אחת למעלה או למטה. טבלה עוברים בבת אחת.
+    moveImage(dir, id) {
+      const i = findImage(id);
+      if (i === -1 || !lines[i + dir]) return false;
+      return edit(() => {
+        const [a, b] = group(i + dir);
+        const { col } = sel.focus;
+        const cursorLine = lines[sel.focus.line];
+        swap(Math.min(a, i), Math.max(b, i), dir < 0 ? [lines[i], ...lines.slice(a, b + 1)] : [...lines.slice(a, b + 1), lines[i]]);
+        if (lines.at(-1).box) lines = [...lines, make()];
+        setCursor({ line: lines.indexOf(cursorLine), col });
+        return true;
+      });
     },
     deleteBox() {
       if (!here().box) return false;
@@ -636,7 +722,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
     undo: () => restore(undo, redo),
     redo: () => restore(redo, undo),
     serialize: () => lines.map((l) => ({
-      ...(l.indent && { i: l.indent }), ...(l.box && { b: l.box }), ...(l.n && { n: l.n }), r: lineRuns(l),
+      ...(l.indent && { i: l.indent }), ...(l.box && { b: l.box }), ...(l.n && { n: l.n }), ...(l.pic && { p: l.pic }), r: lineRuns(l),
     })),
   };
 }

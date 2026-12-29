@@ -299,20 +299,23 @@ test('every edit on random boards keeps rows whole and the cursor inside', () =>
   let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
   for (let round = 0; round < 60; round++) {
     const doc = createBoardDoc();
+    let i = 0;
     const acts = [
       () => doc.insertText('מילה CO2'), () => doc.type('a b'), () => doc.type('x\ny\tz'), () => doc.newLine(), () => doc.newLine({ trim: false }), () => doc.tab(), () => doc.untab(),
       () => doc.startTable(2 + rnd(4)), () => doc.startFlow(rnd(2) ? 'f' : 'v'), () => doc.nextCell(), () => doc.prevCell(), () => doc.endBox(), () => doc.addColumn(), () => doc.deleteColumn(), () => doc.deleteBox(),
       () => doc.erase(['char', 'word', 'line'][rnd(3)], rnd(2) ? 1 : -1), () => doc.erase('char', -1), () => doc.deleteWord(), () => doc.deleteLine(), () => doc.undo(), () => doc.redo(), () => doc.indent(1), () => doc.style({ set: BOLD }),
+      () => { if (doc.lines.filter((l) => l.pic).length < 3) doc.insertImage({ id: `pic-${round}-${i}a.png`, w: 400, h: 300 }, 40); }, () => doc.moveImage(rnd(2) ? 1 : -1), () => doc.resizeImage(1), () => doc.alignImage('c'), () => doc.deleteImage(),
+      () => doc.insertLines([{ r: [['קובץ', 0]] }, { b: 't', n: 2, r: [['א\tב', 0]] }]), () => doc.addRow(),
       () => { const p = () => { const line = rnd(doc.lines.length); return { line, col: rnd(doc.lines[line].text.length + 1) }; }; if (rnd(2)) doc.select(p()); else doc.select(p(), p()); },
     ];
-    for (let i = 0; i < 150; i++) {
+    for (i = 0; i < 200; i++) {
       const k = rnd(acts.length); acts[k]();
       for (const l of doc.lines) {
         assert.equal(l.text.length, l.fmt.length, `${round}/${i}/${k}`);
         if (l.box === 't') assert.equal(l.text.split('\t').length, l.n, `${round}/${i}/${k}`);
       }
       const { line, col } = doc.cursor; assert.ok(doc.lines[line] && col >= 0 && col <= doc.lines[line].text.length, `${round}/${i}/${k} ${line},${col}`);
-      assert.ok(!doc.lines.at(-1).box || k >= 0);
+      for (const l of doc.lines) assert.equal(l.box === 'i', Boolean(l.pic), `${round}/${i}/${k}`);
     }
     assert.deepEqual(createBoardDoc(doc.serialize()).lines, doc.lines);
   }
@@ -420,4 +423,34 @@ test('font size: bigger/smaller by "פונט", by word, exact value, shown forma
   s.doc.style({ setSize: -2 }); assert.equal(sizeStep(s.doc.lines[0].fmt[0]), -2); assert.equal(sizeStep(s.doc.lines[0].fmt.at(-1)), 1);
   s.doc.select({ line: 0, col: 4 }); s.doc.style({ setSize: 3 }); assert.equal(sizeStep(s.doc.pen), 3);
   for (const p of ['הגדל פונט', 'הקטן פונט', 'הגדל מילה', 'הקטן מילה', 'הגדל שורה', 'הקטן שורה', 'כתב גדול יותר']) assert.ok(s.e.handleFinal(p).parts[0].id, p);
+});
+
+const PIC = { id: '20261229-abc123.png', w: 400, h: 300 };
+test('image: own line, dictation goes on after it, caption, voice commands, undo, save', () => {
+  const s = setup(); s.say('לפני');
+  s.doc.insertImage(PIC, 40); s.say('אחרי');
+  assert.deepEqual(text(s.doc), ['לפני', '', 'אחרי']); assert.equal(s.doc.lines[1].pic.id, PIC.id);
+  s.say('הגדל תמונה', 'תמונה למרכז'); assert.equal(s.doc.image().width, 50); assert.equal(s.doc.image().align, 'c');
+  assert.equal(s.doc.alignImage('c'), null);
+  s.doc.select({ line: 1, col: 0 }); s.say('הנפרון'); assert.equal(s.doc.image().caption, 'הנפרון');
+  assert.equal(toPlain(s.doc.lines), 'לפני\n[תמונה: הנפרון]\nאחרי');
+  assert.deepEqual(createBoardDoc(JSON.parse(JSON.stringify(s.doc.serialize()))).lines, s.doc.lines);
+  s.say('שורה חדשה', 'עוד'); assert.deepEqual(text(s.doc), ['לפני', 'הנפרון', 'עוד', 'אחרי']);
+  s.doc.moveImage(-1); assert.deepEqual(text(s.doc), ['הנפרון', 'לפני', 'עוד', 'אחרי']); assert.equal(s.doc.cursor.line, 2);
+  s.say('פקודה מחק תמונה'); assert.deepEqual(text(s.doc), ['לפני', 'עוד', 'אחרי']); assert.equal(s.doc.deleteImage(), false);
+  s.say('פקודה בטל'); assert.equal(s.doc.lines[0].pic.id, PIC.id);
+});
+test('image: backspace, delete line, selections and bad saved data', () => {
+  const doc = createBoardDoc(); doc.insertImage(PIC, 40); assert.equal(doc.isEmpty, false);
+  doc.erase('char', -1); assert.equal(doc.cursor.line, 0); assert.ok(doc.lines[0].pic); doc.erase('char', -1); assert.ok(doc.isEmpty);
+  doc.type('א'); doc.insertImage(PIC, 40); doc.type('ב');
+  doc.select({ line: 0, col: 0 }, { line: 1, col: 0 }); doc.erase('char', -1); assert.ok(doc.lines[1].pic, 'a selection ending where the image starts keeps it');
+  doc.select({ line: 0, col: 0 }, { line: 2, col: 1 }); doc.erase('char', -1); assert.ok(doc.isEmpty);
+  const bad = createBoardDoc([{ b: 'i', n: 40, p: { id: '../x.png' }, r: [['כיתוב', 0]] }]); assert.equal(bad.lines[0].box, ''); assert.equal(text(bad)[0], 'כיתוב');
+});
+test('text from a file: whole lines after the cursor line, one undo step, tables stay apart', () => {
+  const s = setup(); s.say('ראשון'); s.doc.insertLines([{ r: [['א', 0]] }, { r: [] }, { r: [['ב', BOLD]] }]); s.say('המשך');
+  assert.deepEqual(text(s.doc), ['ראשון', 'א', '', 'ב המשך']); s.doc.undo(); s.doc.undo(); assert.deepEqual(text(s.doc), ['ראשון']);
+  s.doc.insertLines([{ b: 't', n: 2, r: [['x\ty', 0]] }]); s.doc.insertLines([{ b: 't', n: 2, r: [['z\tw', 0]] }]);
+  assert.deepEqual(text(s.doc), ['ראשון', 'x\ty', '', 'z\tw', '']); assert.equal(s.doc.cursor.line, 4);
 });

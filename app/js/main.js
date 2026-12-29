@@ -1,5 +1,5 @@
 import { commandById } from './commands.js';
-import { BOLD, COLOR, FONT, UNDERLINE, createBoardDoc, parseLines, sizeStep } from './board-doc.js';
+import { BOLD, COLOR, FONT, UNDERLINE, createBoardDoc, hasContent, parseLines, sizeStep } from './board-doc.js';
 import { createBoardView } from './board-view.js';
 import { createEngine } from './engine.js';
 import { createRecognizer } from './recognizer.js';
@@ -12,6 +12,8 @@ import { addToDictionary, createQuickFix } from './quick-fix.js';
 import { FONTS, SIZES, compactSettings, engineConfig, mergeSettings, spoken } from './settings.js';
 import { appendText, copyLines, fmtClass, printBoards } from './render.js';
 import { applyDictionary, words } from './text.js';
+import { ACCEPT, kindOf, readDocx, readImage, readText, refusal } from './insert.js';
+import { createImageTools } from './image-tools.js';
 
 const $ = (id) => document.getElementById(id);
 const FAULTS = {
@@ -40,7 +42,8 @@ let index = 0;
 let stored = false; // שיעור ריק שלא נכתב בו דבר אינו נשמר
 const doc = () => docs[index];
 
-const view = createBoardView($('board'), { onEdit: () => renderPen(), onSave: () => run('save') });
+let imageTools = null;
+const view = createBoardView($('board'), { onEdit: () => renderPen(), onSave: () => run('save'), onFiles: insertFiles, onRender: () => imageTools?.sync() });
 
 function persist() {
   clearTimeout(saveTimer);
@@ -115,6 +118,7 @@ function applySettings() {
 /* ---------- ביצוע פקודות: מהקול, מארגז הפקודות ומהמקלדת ---------- */
 
 const OUTSIDE = { failed: 'הסמן אינו בתוך טבלה או תרשים', asText: true };
+const picture = (done, same) => (done === false ? { failed: 'אין תמונה בלוח' } : done === null ? { failed: same } : {});
 const operations = {
   newLine: () => doc().newLine(),
   tab: () => { doc().tab(); },
@@ -146,6 +150,9 @@ const operations = {
     setTimeout(quickFix.edit);
     return {};
   },
+  resizeImage: (by) => picture(doc().resizeImage(by, imageTools.id), by > 0 ? 'זה הגודל המרבי' : 'זה הגודל המזערי'),
+  alignImage: (a) => picture(doc().alignImage(a, imageTools.id), 'התמונה כבר שם'),
+  deleteImage: () => picture(doc().deleteImage(imageTools.id)),
   size(by) {
     const size = settings.size + by;
     if (!SIZES[size]) return { failed: by > 0 ? 'זה הגודל המרבי' : 'זה הגודל המזערי' };
@@ -499,6 +506,69 @@ $('penSize').addEventListener('change', () => {
 $('penSize').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('penSize').dispatchEvent(new Event('change')); } });
 document.addEventListener('selectionchange', () => { if (document.activeElement === view.page) renderPen(); });
 
+/* ---------- הוספה מהמחשב: כפתור, גרירה והדבקה ---------- */
+
+imageTools = createImageTools({
+  scroller: $('board'), page: view.page, tools: $('picTools'), doc, focus: () => view.focus(),
+  act(fn) { fn(); view.render({ scroll: false }); renderPen(); },
+});
+
+// רוחב התחלתי: עד 60% מרוחב הלוח ועד 60% מגובהו, ובלי להגדיל תמונה קטנה יותר מפי 1.5
+function startWidth({ w, h }) {
+  const full = view.page.clientWidth - 72;
+  const px = Math.min(full * 0.6, $('board').clientHeight * 0.6 * w / h, w * 1.5);
+  return Math.max(10, Math.round(px / full * 100));
+}
+
+async function insertFiles(files) {
+  const target = doc(); // גם אם עוברים לוח בזמן הטעינה, הקובץ נכנס ללוח שבו ביקשו אותו
+  const problems = [];
+  let done = 0;
+  flash('מוסיף ללוח', 20000);
+  for (const file of files) {
+    const kind = kindOf(file);
+    try {
+      if (!kind) { problems.push(refusal(file)); continue; }
+      if (kind === 'image') {
+        const { blob, ext, w, h } = await readImage(file);
+        let id;
+        try { id = await store.putImage(blob, ext); } catch { problems.push('התמונה לא נשמרה. סגרו את הלוח, הפעילו אותו שוב ונסו עוד פעם'); continue; }
+        target.insertImage({ id, w, h }, startWidth({ w, h }));
+      } else target.insertLines(await (kind === 'docx' ? readDocx : readText)(file));
+      done += 1;
+    } catch (e) {
+      problems.push(e.shown ? e.message : `לא הצלחתי לקרוא את הקובץ ${file.name}`);
+    }
+  }
+  $('start').hidden = true;
+  view.render();
+  view.focus();
+  renderPen();
+  if (problems.length) flash(problems.join('. '), 9000);
+  else flash(done > 1 ? `נוספו ${done} קבצים` : 'נוסף ללוח');
+}
+
+$('addFile').accept = ACCEPT;
+let wasFull = false;
+$('add').onpointerdown = (e) => e.preventDefault(); // הסמן נשאר במקומו
+$('add').onclick = () => { wasFull = Boolean(document.fullscreenElement); $('addFile').click(); };
+$('addFile').onchange = () => {
+  const files = [...$('addFile').files];
+  $('addFile').value = ''; // כדי שאפשר יהיה לבחור שוב את אותו קובץ
+  if (wasFull && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+  if (files.length) insertFiles(files);
+};
+// קובץ שנגרר לחלון נכנס ללוח, ולעולם אינו מחליף את הדף
+const dragsFiles = (e) => e.dataTransfer?.types.includes('Files');
+addEventListener('dragover', (e) => { if (dragsFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; $('board').classList.add('dropping'); } });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('board').classList.remove('dropping'); });
+addEventListener('drop', (e) => {
+  $('board').classList.remove('dropping');
+  if (!dragsFiles(e)) return;
+  e.preventDefault();
+  insertFiles([...e.dataTransfer.files]);
+});
+
 function renderInterim(text) {
   const box = $('interim');
   box.replaceChildren();
@@ -569,7 +639,7 @@ function renderLessonsPanel() {
   if ($('panel-lessons').hidden) return;
   renderLessons({
     lesson, index, lessons: store.lessons,
-    previews: docs.map((d) => d.lines.find((l) => l.text.trim())?.text ?? ''),
+    previews: docs.map((d) => { const l = d.lines.find(hasContent); return l ? l.text.trim() || 'תמונה' : ''; }),
     on: {
       board(i) { index = i; showBoard(); },
       deleteBoard(i) {
@@ -600,9 +670,9 @@ $('boardNew').onclick = () => run('boardNew');
 $('sizeUp').onclick = () => run('boardBigger');
 $('sizeDown').onclick = () => run('boardSmaller');
 
-const allBoards = () => docs.map((d, i) => ({ number: i + 1, lines: d.lines })).filter((b) => b.lines.some((l) => l.text.trim()));
+const allBoards = () => docs.map((d, i) => ({ number: i + 1, lines: d.lines })).filter((b) => b.lines.some(hasContent));
 const thisBoard = () => [{ number: index + 1, lines: doc().lines }];
-const exportOr = (boards, fn) => (boards.some((b) => b.lines.some((l) => l.text.trim())) ? fn(boards) : flash('אין עדיין מה להוציא'));
+const exportOr = (boards, fn) => (boards.some((b) => b.lines.some(hasContent)) ? fn(boards) : flash('אין עדיין מה להוציא'));
 const copy = (boards) => copyLines(boards.flatMap((b, i) => (i ? [...parseLines(null), ...b.lines] : b.lines)))
   .then(() => flash('הועתק. אפשר להדביק ב-Word'), () => flash('ההעתקה לא הצליחה. לחצו שוב'));
 $('printBoard').onclick = () => exportOr(thisBoard(), (b) => printBoards(lesson.name, b));

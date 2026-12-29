@@ -72,6 +72,13 @@ export function createStore({ onStatus }) {
       queue(`lesson-${lesson.id}`, lesson);
     },
 
+    // תמונה נשמרת כקובץ בתיקייה "שיעורים/תמונות", ובשיעור עצמו נרשם רק שמה
+    async putImage(blob, ext) {
+      const id = `${new Date().toLocaleDateString('sv-SE').replaceAll('-', '')}-${crypto.randomUUID().slice(0, 13)}.${ext}`;
+      await call(`image/${id}`, { method: 'PUT', body: blob });
+      return id;
+    },
+
     localSettings() {
       try { return JSON.parse(localStorage.getItem(S)); } catch { return null; }
     },
