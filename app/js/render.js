@@ -1,5 +1,5 @@
 // הפיכת שורות לתצוגה: משותף ללוח, להדפסה ולהעתקה.
-import { BOLD, COLOR, UNDERLINE, fontCode, lineRuns, sizeStep, toPlain } from './board-doc.js';
+import { BOLD, COLOR, SUB, SUP, UNDERLINE, cells, fontCode, lineRuns, sizeStep, toPlain } from './board-doc.js';
 import { displaySegments } from './text.js';
 
 const COLORS = ['black', 'red', 'blue', 'green'];
@@ -9,7 +9,7 @@ const FONT_NAME = ['', 'Rubik', 'David', 'Arial']; // בהעתקה ל-Word
 const HEX = ['#14181f', '#c4161c', '#1747c4', '#0b6b3f'];
 
 export const fmtClass = (f) =>
-  [f & COLOR && `c-${COLORS[f & COLOR] ?? 'black'}`, f & BOLD && 'b', f & UNDERLINE && 'u', sizeStep(f) && `size${sizeStep(f)}`, FONT_CLASS[fontCode(f)]].filter(Boolean).join(' ');
+  [f & COLOR && `c-${COLORS[f & COLOR] ?? 'black'}`, f & BOLD && 'b', f & UNDERLINE && 'u', sizeStep(f) && `size${sizeStep(f)}`, FONT_CLASS[fontCode(f)], f & SUP && 'sup', f & SUB && 'sub'].filter(Boolean).join(' ');
 
 export function appendText(parent, text, fmt = null) {
   let at = 0;
@@ -35,6 +35,24 @@ export function appendText(parent, text, fmt = null) {
 export function renderLine(line) {
   const div = document.createElement('div');
   div.className = 'line';
+  if (line.box) {
+    div.classList.add('box', `box-${line.box}`);
+    if (line.box === 't') div.style.setProperty('--n', line.n);
+    div.append(...cells(line).map(({ start, end }) => {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      if (end > start) appendText(cell, line.text.slice(start, end), line.fmt.slice(start, end));
+      else cell.append(document.createElement('br'));
+      if (end < line.text.length) { // המפריד נשאר בדף, מוסתר, כדי שהמיקום בטקסט ובדף יהיה זהה
+        const sep = document.createElement('span');
+        sep.className = 'sep';
+        sep.textContent = '\t';
+        cell.append(sep);
+      }
+      return cell;
+    }));
+    return div;
+  }
   if (line.indent) div.style.paddingInlineStart = `${line.indent * 1.8}em`;
   if (line.text) appendText(div, line.text, line.fmt);
   else div.append(document.createElement('br'));
@@ -42,13 +60,50 @@ export function renderLine(line) {
 }
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-export const toHtml = (lines) => `<div dir="rtl" style="text-align:right">${lines.map((l) =>
-  `<p dir="rtl" style="margin:0;font-size:14pt${l.indent ? `;margin-right:${l.indent * 1.2}cm` : ''}">${lineRuns(l).map(([t, f]) => {
+// Word אינו מכיר bdi: קטע שנכתב משמאל לימין מסומן בכיוון משלו, כדי ש-110 mg/dL ו-CO2 לא יתהפכו
+function runsHtml(l) {
+  let at = 0;
+  return displaySegments(l.text).map((seg) => {
+    const html = formatHtml({ text: seg.text, fmt: l.fmt.slice(at, at += seg.text.length) });
+    return seg.ltr ? `<span dir="ltr" lang="en-US">${html}</span>` : html;
+  }).join('') || '&nbsp;';
+}
+function formatHtml(l) {
+  return lineRuns(l).map(([t, f]) => {
     const style = [f & COLOR && `color:${HEX[f & COLOR]}`, f & BOLD && 'font-weight:bold', f & UNDERLINE && 'text-decoration:underline', sizeStep(f) && `font-size:${POINTS[sizeStep(f)]}pt`, fontCode(f) && `font-family:${FONT_NAME[fontCode(f)]}`].filter(Boolean).join(';');
     // Word מזהה טאב בהדבקה רק עם הסימון הזה
-    const html = esc(t).replace(/\t/g, '<span style="mso-tab-count:1">&#9;</span>');
+    let html = esc(t).replace(/\t/g, '<span style="mso-tab-count:1">&#9;</span>');
+    if (f & (SUP | SUB)) html = f & SUP ? `<sup>${html}</sup>` : `<sub>${html}</sub>`;
     return style ? `<span style="${style}">${html}</span>` : html;
-  }).join('') || '&nbsp;'}</p>`).join('')}</div>`;
+  }).join('');
+}
+const P = 'margin:0;font-size:14pt';
+const TABLE = '<table dir="rtl" cellspacing="0" cellpadding="6" style="border-collapse:collapse">';
+const EDGE = 'border:1pt solid #14181f;padding:4pt 8pt';
+const cellHtml = (l, { start, end }, style) => `<td style="${style}"><p dir="rtl" style="${P}">${
+  runsHtml({ text: l.text.slice(start, end), fmt: l.fmt.slice(start, end) })}</p></td>`;
+
+// ב-Word טבלה היא טבלה אמיתית, ותרשים הוא תאים עם מסגרת וחצים ביניהם
+export function toHtml(lines) {
+  let out = '';
+  lines.forEach((l, i) => {
+    const prev = lines[i - 1];
+    if (l.box && prev?.box && !(l.box === 't' && prev.box === 't')) out += `<p style="margin:0;font-size:6pt">&nbsp;</p>`; // אחרת Word מדביק אותן
+    if (l.box === 't') {
+      const first = lines[i - 1]?.box !== 't';
+      if (first) out += TABLE;
+      out += `<tr>${cells(l).map((c) => cellHtml(l, c, EDGE + (first ? ';background:#e6eaf0;font-weight:bold' : ''))).join('')}</tr>`;
+      if (lines[i + 1]?.box !== 't') out += '</table>';
+    } else if (l.box) {
+      const arrow = `<td align="center"><p style="${P}">${l.box === 'f' ? '←' : '↓'}</p></td>`;
+      const list = cells(l).map((c) => cellHtml(l, c, EDGE));
+      out += `${TABLE}${l.box === 'f' ? `<tr>${list.join(arrow)}</tr>` : `<tr>${list.join(`</tr><tr>${arrow}</tr><tr>`)}</tr>`}</table>`;
+    } else {
+      out += `<p dir="rtl" style="${P}${l.indent ? `;margin-right:${l.indent * 1.2}cm` : ''}">${runsHtml(l)}</p>`;
+    }
+  });
+  return `<div dir="rtl" style="text-align:right">${out}</div>`;
+}
 
 export function copyLines(lines) {
   // דרך אירוע copy ולא דרך navigator.clipboard, שמוחק את סימוני הטאב של Word

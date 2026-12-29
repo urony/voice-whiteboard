@@ -169,6 +169,15 @@ export function createRecognizer({
     schedule(400);
   }
 
+  // לבקש מ-Chrome לסיים עכשיו את מה שנשמע. התוצאה הסופית מגיעה, וההאזנה מתחדשת.
+  function finishNow() {
+    const s = session;
+    if (!s?.startedAt || s.refreshing) return;
+    s.refreshing = true;
+    s.errorTimer = setTimeout(s.finish, 2000);
+    try { s.rec.stop(); } catch { s.finish(); }
+  }
+
   // האזנה "תקועה": הקול נקלט במד אבל Chrome אינו מדווח דבר, או שקט מוחלט מצד השירות.
   setInterval(() => {
     if (!session?.startedAt) return;
@@ -176,10 +185,8 @@ export function createRecognizer({
     const age = performance.now() - s.startedAt;
     const quiet = !s.pending && performance.now() - lastVoiceAt > 700;
     if (!s.refreshing && !faulted && ((age > REFRESH_MS && quiet) || age > REFRESH_LATEST_MS)) {
-      s.refreshing = true;
       onInfo('refresh', {});
-      s.errorTimer = setTimeout(s.finish, 2000);
-      try { s.rec.stop(); } catch { s.finish(); } // stop מוסר קודם את מה שכבר נשמע
+      finishNow();
       return;
     }
     if (voicedMs > 12000) { touch(); recycle('voice-without-results'); }
@@ -214,6 +221,8 @@ export function createRecognizer({
       schedule(200);
     },
     recycle,
+    finishNow,
+    get pending() { return session?.pending ?? ''; },
     voice(ms) { voicedMs += ms; lastVoiceAt = performance.now(); },
   };
 }

@@ -15,6 +15,7 @@ export const defaults = () => ({
     { from: 'איי די אייץ', to: 'ADH' },
     { from: "ג'י אף אר", to: 'GFR' },
   ],
+  toggleKey: 'F2',
   size: 3,
   font: 'rubik',
 });
@@ -47,6 +48,7 @@ export function mergeSettings(saved) {
     dictionary: Array.isArray(saved.dictionary)
       ? saved.dictionary.filter((r) => r && normalize(r.from)).map((r) => ({ from: String(r.from), to: String(r.to ?? '') }))
       : d.dictionary,
+    toggleKey: typeof saved.toggleKey === 'string' && saved.toggleKey ? saved.toggleKey : d.toggleKey,
     size: SIZES[saved.size] ? saved.size : d.size,
     font: FONTS[saved.font] ? saved.font : d.font,
   };

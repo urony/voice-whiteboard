@@ -90,6 +90,7 @@ export function createSettingsPanel({ get, change }) {
     $('font').replaceChildren(...Object.entries(FONTS).map(([id, [name]]) => el('option', { value: id, textContent: name, selected: id === s.font })));
     $('dictionary').replaceChildren(...s.dictionary.map(pair));
     countDictionary();
+    $('toggleKey').textContent = s.toggleKey;
     $('keywords').replaceChildren(...KEYWORDS.map(([key, label]) => field(`word-${key}`, label, s[key])));
     $('phrases').replaceChildren(...[...groups()].flatMap(([name, list]) => [
       el('h2', { textContent: name }),
@@ -102,6 +103,21 @@ export function createSettingsPanel({ get, change }) {
   for (const id of ['dictionary', 'keywords', 'phrases']) $(id).addEventListener('change', collect);
   $('dictAdd').onclick = () => { $('dictionary').prepend(pair()); $('dictionary').scrollTop = 0; $('dictionary').firstChild.children[0].focus(); };
   $('font').onchange = (e) => change({ ...get(), font: e.target.value });
+  // המקש הבא שיילחץ, במקלדת או בשלט, הוא שיפתח ויסגור כתיבה
+  $('toggleKey').onclick = () => {
+    $('toggleKey').textContent = 'לחצו עכשיו על המקש';
+    document.body.dataset.learning = '1';
+    const learn = (e) => {
+      if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      removeEventListener('keydown', learn, true);
+      delete document.body.dataset.learning;
+      const key = e.code || e.key;
+      if (!['Escape', 'Tab', 'Enter', 'Backspace', 'PageUp', 'PageDown'].includes(key)) change({ ...get(), toggleKey: key });
+      $('toggleKey').textContent = get().toggleKey;
+    };
+    addEventListener('keydown', learn, true);
+  };
   $('resetSettings').onclick = () => {
     if (!confirm('להחזיר את כל המילים והפקודות למקור? המילון והשיעורים יישארו.')) return;
     change({ ...defaults(), dictionary: get().dictionary });

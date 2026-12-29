@@ -35,7 +35,7 @@ export function splitAtPhrase(text, variants) {
 }
 
 // לתצוגה בלבד: מספר עם יחידה באנגלית, או סימן כמו Na+, חייבים להישאר יחד משמאל לימין.
-const LTR_RUN = /\d[\d.,]*[ \u00A0]?[A-Za-zµμ%][A-Za-z0-9µμ%²³/]*|[A-Za-z][A-Za-z0-9]*(?:[+]+|-(?=\s|$))/g;
+const LTR_RUN = /\d[\d.,]*[ \u00A0]?[A-Za-zµμ%][A-Za-z0-9µμ%²³/]*|[A-Za-z][A-Za-z0-9]*(?:[+]+|-(?=[\s.,;:)\]]|$))|[A-Za-z]+\d[A-Za-z0-9]*/g;
 export function displaySegments(text) {
   const out = [];
   let last = 0;
@@ -46,6 +46,28 @@ export function displaySegments(text) {
   }
   if (last < text.length) out.push({ text: text.slice(last), ltr: false });
   return out;
+}
+
+// נוסחאות מוכרות מקבלות מספרים קטנים מעצמן: CO₂, Na⁺, Ca²⁺. רשימה סגורה, כדי ש-P53 או B12 לא ישתנו.
+const FORMULAS = new Map(('H2O H2O2 CO2 O2 N2 H2 NH3 NH4+ NO2 SO2 H2CO3 HCO3- HCO3 NaHCO3 CaCO3 PO4 H2SO4 C6H12O6 '
+  + 'Na+ K+ H+ Cl- OH- Ca2+ Mg2+ Fe2+ Fe3+ Zn2+ PaCO2 PaO2 PCO2 PO2 SpO2 SaO2 VO2').split(' ').map((f) => [f.toLowerCase(), f]));
+FORMULAS.set('ca++', 'Ca2+').set('mg++', 'Mg2+').set('fe++', 'Fe2+');
+
+// marks לכל תו: 0 רגיל, 1 עילי, 2 תחתי
+export function scripts(text) {
+  let out = '';
+  const marks = [];
+  const put = (t, m = 0) => { out += t; for (let i = 0; i < t.length; i++) marks.push(m); };
+  for (const token of String(text).split(/(\s+)/)) {
+    const [, lead, core, tail] = token.match(/^((?:[([{"']*(?:[א-ת]{1,3}[-־]?)?)?)([A-Za-z][A-Za-z0-9]*[+-]*)([.,:;?!)\]}"']*)$/) ?? [];
+    const f = core && FORMULAS.get(core.toLowerCase());
+    if (!f) { put(token); continue; }
+    put(lead);
+    const ion = /^[A-Z][a-z]?\d?[+-]$/.test(f); // ביון פשוט גם המספר הוא חלק מהמטען
+    for (const c of f) put(c, /[+-]/.test(c) || (ion && /\d/.test(c)) ? 1 : /\d/.test(c) ? 2 : 0);
+    put(tail);
+  }
+  return { text: out, marks };
 }
 
 // מילון ההחלפות: ביטוי שלם בלבד, הארוך ביותר קודם, והפיסוק שמסביב נשמר.

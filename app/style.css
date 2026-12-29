@@ -75,12 +75,33 @@ button.primary:hover, button[aria-expanded="true"]:hover { background: #343c4a; 
 .f-rubik { font-family: Rubik, Arial, sans-serif; }
 .f-david { font-family: "David Libre", David, Arial, sans-serif; }
 .f-arial { font-family: Arial, sans-serif; }
-.size1 { font-size: 1.25em; }
-.size2 { font-size: 1.55em; }
-.size3 { font-size: 1.95em; }
-.size-1 { font-size: .82em; }
-.size-2 { font-size: .68em; }
-.size-3 { font-size: .57em; }
+[class*="size"], .sup, .sub { font-size: calc(var(--z, 1) * var(--s, 1) * 1em); }
+.sup, .sub { --s: .66; line-height: 0; }
+.sup { vertical-align: super; }
+.sub { vertical-align: sub; }
+.size1 { --z: 1.25; }
+.size2 { --z: 1.55; }
+.size3 { --z: 1.95; }
+.size-1 { --z: .82; }
+.size-2 { --z: .68; }
+.size-3 { --z: .57; }
+
+/* טבלה: כל שורה היא רשת של תאים שווים. השורה הראשונה היא הכותרת. */
+.sep { display: none; }
+.cell { min-width: 0; }
+.box-t { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); width: min(100%, var(--n) * 11em); }
+.box-t .cell { border: 2px solid var(--ink); margin: 0 0 -2px -2px; padding: .12em .5em; }
+.box-t:first-child .cell, #print header + .box-t .cell, .line:not(.box-t) + .box-t .cell { background: #e6eaf0; font-weight: 700; }
+.box-t + .line:not(.box-t), .line + .box-f, .line + .box-v { margin-top: .3em; }
+
+/* תרשים זרימה: תיבות וחצים. החץ שייך לתיבה שאחריו. */
+.box-f, .box-v { display: flex; flex-wrap: wrap; gap: .5em 2em; padding-block: .3em; }
+.box-v { flex-direction: column; flex-wrap: nowrap; align-items: flex-start; gap: 1.35em; }
+.box-f .cell, .box-v .cell { position: relative; min-width: 3.2em; max-width: 100%; border: 2px solid var(--ink); border-radius: 8px; padding: .12em .6em; text-align: center; background: #ffffff; }
+.box-v .cell { min-width: 9em; }
+.box-f .cell + .cell::before { content: "←"; position: absolute; right: -1.62em; top: 50%; transform: translateY(-50%); }
+.box-v .cell + .cell::before { content: "↓"; position: absolute; right: 50%; top: -1.42em; transform: translateX(50%); }
+
 .c-red { color: #c4161c; }
 .c-blue { color: #1747c4; }
 .c-green { color: #0b6b3f; }
@@ -107,6 +128,11 @@ body[data-state="writing"] .caret.blink, .board:focus-within .caret.blink { anim
   border-inline-start: 4px solid var(--ink); padding: 16px;
   position: relative; z-index: 1; /* מעל מסך הפתיחה */
 }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; }
+.keys dt { font-weight: 700; } .keys dd { margin: 0; }
+.fix { position: fixed; z-index: 3; background: #ffffff; border: 2px solid var(--ink); border-radius: 8px; padding: 6px; }
+.fix form { width: 360px; max-width: 90vw; padding: 8px; display: grid; gap: 8px; }
+.fix label { overflow-wrap: anywhere; }
 .panel h2 { font-size: 18px; margin: 20px 0 8px; }
 .panel .note { margin: 0 0 10px; }
 .tool-group { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -150,6 +176,7 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 700; }
   #print { display: block; font-family: var(--board-font), Arial, sans-serif; font-size: 15pt; line-height: 1.55; }
   #print section { break-after: page; }
   #print section:last-child { break-after: auto; }
+  .box { break-inside: avoid; }
   #print header { font-size: 10pt; padding-bottom: 2mm; margin-bottom: 5mm; border-bottom: 1px solid var(--ink); }
   * { print-color-adjust: exact; }
 }

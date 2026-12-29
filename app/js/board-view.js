@@ -1,6 +1,6 @@
 // הלוח על המסך: מציג את המסמך, ומתרגם מקלדת ועכבר לפעולות עליו.
 // רכיב עצמאי: צריך רק אלמנט ריק ומסמך, ולכן אפשר יהיה להטמיע אותו במצגת.
-import { BOLD, UNDERLINE, toPlain } from './board-doc.js';
+import { BOLD, UNDERLINE, cells, toPlain } from './board-doc.js';
 import { renderLine, toHtml } from './render.js';
 
 export function createBoardView(scroller, { onEdit, onSave }) {
@@ -18,11 +18,22 @@ export function createBoardView(scroller, { onEdit, onSave }) {
   let doc = null;
   let shown = [];
 
-  /* מיקום במסמך <-> מיקום בדף */
-  function toDom({ line, col }) {
+  // האזור שבו נמצא הסמן: השורה כולה, או תא אחד בטבלה ובתרשים
+  function area({ line, col }) {
+    const l = doc.lines[line];
     const div = page.children[line];
+    if (!l.box) return { el: div, start: 0, end: l.text.length };
+    const all = cells(l);
+    const i = all.findIndex((c) => col <= c.end);
+    return { el: div.children[i], ...all[i] };
+  }
+
+  /* מיקום במסמך <-> מיקום בדף */
+  function toDom(pos) {
+    const { el: div, start, end } = area(pos);
+    if (start === end) return [div, 0];
     const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT);
-    let left = col;
+    let left = pos.col - start;
     let last = null;
     while (walker.nextNode()) {
       last = walker.currentNode;
@@ -40,6 +51,10 @@ export function createBoardView(scroller, { onEdit, onSave }) {
     let div = node;
     while (div && div.parentNode !== page) div = div.parentNode;
     if (!div) return null;
+    if (node.classList?.contains('cell')) { // לא מעבר למפריד הנסתר
+      const sep = [...node.childNodes].findIndex((n) => n.classList?.contains('sep'));
+      if (sep !== -1) offset = Math.min(offset, sep);
+    }
     const r = document.createRange();
     r.setStart(div, 0);
     r.setEnd(node, offset);
@@ -63,13 +78,12 @@ export function createBoardView(scroller, { onEdit, onSave }) {
     if (!scroller.offsetWidth) return; // מוסתר בזמן הדפסה
     const [node, offset] = toDom(doc.cursor);
     const base = scroller.getBoundingClientRect();
-    const div = page.children[doc.cursor.line];
+    const { el: div, start, end } = area(doc.cursor);
     let x;
     let top;
     let height;
     const r = document.createRange();
-    const { text } = doc.lines[doc.cursor.line];
-    if (text && doc.cursor.col === text.length) {
+    if (end > start && doc.cursor.col === end) {
       // סוף שורה: תמיד בקצה השמאלי, גם אחרי מילה באנגלית
       r.selectNodeContents(div);
       const rects = [...r.getClientRects()];
@@ -88,9 +102,10 @@ export function createBoardView(scroller, { onEdit, onSave }) {
     }
     if (x === undefined) {
       const b = div.getBoundingClientRect();
-      x = b.right - parseFloat(getComputedStyle(div).paddingRight);
-      height = parseFloat(getComputedStyle(div).fontSize) * 1.2;
-      top = b.top + (parseFloat(getComputedStyle(div).lineHeight) - height) / 2;
+      const css = getComputedStyle(div);
+      x = b.right - parseFloat(css.paddingRight) - parseFloat(css.borderRightWidth);
+      height = parseFloat(css.fontSize) * 1.2;
+      top = b.top + parseFloat(css.paddingTop) + parseFloat(css.borderTopWidth) + (parseFloat(css.lineHeight) - height) / 2;
     }
     caret.style.transform = `translate(${x - base.left + scroller.scrollLeft}px, ${top - base.top + scroller.scrollTop}px)`;
     caret.style.height = `${height}px`;
@@ -216,6 +231,7 @@ export function createBoardView(scroller, { onEdit, onSave }) {
       render();
     },
     render,
+    page,
     focus() { page.focus({ preventScroll: true }); writeSelection(); },
   };
 }

@@ -401,6 +401,66 @@ test('fonts change only from now on: screen, new board, reload, copy, PDF', asyn
   clean();
 });
 
+test('tables and diagrams: grid, caret in every cell, typing, copy, PDF', async () => {
+  await start(); await say('עגבנייה', 'כתב גדול יותר הורמונים כתב רגיל שורה חדשה טבלה שלוש עמודות הורמון תא הבא בלוטה תא הבא השפעה שורה הבאה אינסולין תא הבא לבלב תא הבא מוריד את רמת הגלוקוז בדם 110 mg/dL שורה הבאה ADH');
+  const caretIn = () => page.evaluate(() => { const c = document.querySelector('.caret').getBoundingClientRect(); const x = c.left + 2; const y = c.top + c.height / 2;
+    return [...document.querySelectorAll('.cell')].findIndex((e) => { const b = e.getBoundingClientRect(); return x >= b.left - 4 && x <= b.right + 2 && y > b.top && y < b.bottom; }); });
+  assert.equal(await caretIn(), 6, 'c1');
+  await say('תא הבא'); assert.equal(await caretIn(), 7, 'c2'); await say('תא הבא'); assert.equal(await caretIn(), 8, 'c3');
+  const edges = await page.$$eval('.box-t', (rows) => rows.map((r) => [...r.children].map((c) => Math.round(c.getBoundingClientRect().right))));
+  assert.deepEqual(edges[0], edges[1]); assert.deepEqual(edges[0], edges[2]);
+  // מקלדת: לחיצה בתא ריק, הקלדה, Tab ו-Shift+Tab, מחיקה שאינה שוברת תא
+  await page.click('.box-t:nth-child(4) .cell:nth-child(2)'); await page.waitForTimeout(150); assert.equal(await caretIn(), 7, 'c4');
+  await page.keyboard.type('היפופיזה'); await page.keyboard.press('Tab'); await page.keyboard.type('חוסך מים');
+  assert.equal((await board())[3], 'ADH\tהיפופיזה\tחוסך מים');
+  await page.keyboard.press('Shift+Tab'); assert.equal(await caretIn(), 7, 'c5');
+  for (let i = 0; i < 12; i++) await page.keyboard.press('Backspace');
+  assert.equal((await board())[3], 'A\t\tחוסך מים'.replace('A', 'ADH'.slice(0, 'ADH'.length + Math.min(0, 8 + 1 - 12)))); // 8 אותיות, מעבר תא אחד, 3 אותיות
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z');
+  await say('סוף טבלה', 'תרשים זרימה עלייה בגלוקוז חץ הפרשת אינסולין חץ ירידה בגלוקוז סוף תרשים', 'תרשים לאורך כליה שלב הבא שופכן שלב הבא שלפוחית');
+  assert.equal(await page.$$eval('.box-f .cell', (c) => c.length), 3); assert.equal(await page.$$eval('.box-v .cell', (c) => c.length), 3);
+  await say('שורה חדשה', 'ריכוז CO2 ו Na+ בדם'); assert.equal(await page.textContent('.sub'), '2'); assert.equal(await page.textContent('.sup'), '+');
+  await shot('16-tables');
+  await page.click('.actions [data-panel=lessons]'); await page.click('#copyBoard');
+  const html = await page.evaluate(async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text());
+  assert.equal(html.match(/<table/g).length, 3); assert.match(html, /<sub>2<\/sub>/);
+  if (SHOTS) writeFileSync(`${SHOTS}/word.html`, html);
+  await page.evaluate(() => { window.print = () => {}; }); await page.click('#printBoard');
+  await page.pdf({ preferCSSPageSize: true, path: SHOTS ? `${SHOTS}/tables.pdf` : undefined });
+  clean();
+});
+
+test('quick fix: select, correct, remembered next time; or only here', async () => {
+  await start(); await say('עגבנייה', 'תפקיד הנפרון בכליה');
+  assert.equal(await page.isVisible('#fix'), false);
+  const pt = await page.evaluate(() => { const n = document.querySelector('.line').firstChild; const r = document.createRange(); r.setStart(n, 6); r.setEnd(n, 12); const b = r.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; });
+  await page.mouse.dblclick(...pt); await page.waitForSelector('#fix:not([hidden])');
+  await page.click('#fix > button'); await shot('17-fix');
+  await page.keyboard.type('Nephron'); await page.keyboard.press('Enter');
+  assert.deepEqual(await board(), ['תפקיד Nephron בכליה']);
+  await say('הנפרון', 'תקן במילון'); await page.waitForSelector('#fix form:not([hidden])');
+  await page.keyboard.type('NEPHRON'); await page.click('#fix [data-here]');
+  await say('הנפרון'); assert.match((await board())[0], /NEPHRON.*Nephron|Nephron.*NEPHRON/);
+  assert.equal(await page.isVisible('#fix'), false);
+  clean();
+});
+
+test('keyboard and presenter remote: open, close mid-sentence, boards, learn a key', async () => {
+  await page.keyboard.press('F2'); await until('writing');
+  await say('ראשון'); await page.evaluate(() => { const r = window.rec(); r.emit('סוף המשפט', false); r.stop = () => { r.emit('סוף המשפט', true); r.end(); }; });
+  await page.keyboard.press('F2'); await until('standby');
+  assert.deepEqual(await board(), ['ראשון סוף המשפט']);
+  await page.waitForFunction(() => window.recs.length === 2 && window.rec().active);
+  await page.keyboard.press('F2'); await until('writing'); await say('פקודה לוח חדש', 'שני');
+  await page.keyboard.press('PageUp'); assert.deepEqual(await board(), ['ראשון סוף המשפט']);
+  await page.keyboard.press('PageDown'); assert.deepEqual(await board(), ['שני']);
+  await page.click('.actions [data-panel=settings]'); await page.click('#toggleKey'); await page.keyboard.press('.');
+  assert.equal(await page.textContent('#toggleKey'), 'Period');
+  await page.keyboard.press('.'); await until('standby');
+  await page.click('.page'); await page.keyboard.type('.'); assert.deepEqual(await board(), ['שני.']); assert.equal(await state(), 'standby');
+  clean();
+});
+
 test('live strip marks understood commands before they run; missing prefix explains itself', async () => {
   await start(); await say('עגבנייה');
   await page.evaluate(() => window.rec().emit('הדם זורם אל הלב שורה חדשה', false));

@@ -68,7 +68,7 @@ export function createEngine({ config: initial, execute, write, mark = () => nul
       flush(flat[i].index);
       const end = start + hit.target.length;
       from = flat[end - 1].index + 1;
-      parts.push({ kind: 'command', id: hit.id, text: tokens.slice(flat[i].index, from).join(' ') });
+      parts.push({ kind: 'command', id: hit.id, explicit: start > i, text: tokens.slice(flat[i].index, from).join(' ') });
       i = end;
     }
     flush(tokens.length);
@@ -111,7 +111,12 @@ export function createEngine({ config: initial, execute, write, mark = () => nul
     if (owed && parts[0].kind === 'text') parts[0] = { ...parts[0], text: `${owed} ${parts[0].text}` };
 
     return parts.map((p, i) => {
-      if (p.kind === 'command') return { action: 'command', ...p, ...execute(p.id) };
+      if (p.kind === 'command') {
+        const r = execute(p.id);
+        // "תא הבא" מחוץ לטבלה הוא סתם טקסט
+        if (r.asText && !p.explicit) return { action: 'write', heard: p.text, text: write(p.text) };
+        return { action: 'command', ...p, ...r };
+      }
       if (p.kind === 'prefix') {
         pending = { at: now(), word: i ? p.text : '' };
         return { action: 'prefix', text: p.text };
@@ -159,6 +164,9 @@ export function createEngine({ config: initial, execute, write, mark = () => nul
     fault() { if (state !== 'fault') resume = state === 'writing'; state = 'fault'; reset(); },
     // תקלה קצרה אינה קוטעת כתיבה. אחרי תקלה ממושכת חוזרים להמתנה.
     recovered(brief = false) { if (state === 'fault') state = brief && resume ? 'writing' : 'standby'; },
+    // מקש או שלט במקום המילים
+    openNow() { if (state !== 'standby') return false; state = 'writing'; reset(); return true; },
+    closeNow() { if (state !== 'writing') return false; state = 'standby'; reset(); return true; },
     handleFinal,
 
     // מה הלוח הבין עד כה מהתוצאה הזמנית. לתצוגה בלבד, לא מבוצע דבר.

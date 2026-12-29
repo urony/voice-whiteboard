@@ -8,6 +8,7 @@ import { createSounds } from './sounds.js';
 import { createTestLog, eventName } from './test-log.js';
 import { createStore, newLesson } from './store.js';
 import { createSettingsPanel, renderLessons, renderStart, renderTools } from './panels.js';
+import { addToDictionary, createQuickFix } from './quick-fix.js';
 import { FONTS, SIZES, compactSettings, engineConfig, mergeSettings, spoken } from './settings.js';
 import { appendText, copyLines, fmtClass, printBoards } from './render.js';
 import { applyDictionary, words } from './text.js';
@@ -113,6 +114,7 @@ function applySettings() {
 
 /* ---------- ביצוע פקודות: מהקול, מארגז הפקודות ומהמקלדת ---------- */
 
+const OUTSIDE = { failed: 'הסמן אינו בתוך טבלה או תרשים', asText: true };
 const operations = {
   newLine: () => doc().newLine(),
   tab: () => { doc().tab(); },
@@ -124,7 +126,22 @@ const operations = {
     return {};
   },
   styleScope: (scope, patch) => { doc().styleScope(scope, patch); },
-  symbol: (s) => { doc().insertText(s); },
+  symbol(s) { if (!(s === '←' && 'fv'.includes(doc().box || '-') && doc().nextCell())) doc().insertText(s); }, // בתרשים חץ פותח שלב
+  styleTail: (patch) => (doc().styleTail(patch) ? {} : { failed: 'אין מספר בסוף המילה האחרונה' }),
+  startTable: (n) => { doc().startTable(n); },
+  startFlow: (kind) => { doc().startFlow(kind); },
+  nextCell: () => (doc().nextCell() ? {} : OUTSIDE),
+  prevCell: () => (doc().prevCell() ? {} : OUTSIDE),
+  endBox: () => (doc().endBox() ? {} : OUTSIDE),
+  addColumn: () => (doc().addColumn() ? {} : { failed: doc().box === 't' ? 'זה מספר העמודות המרבי' : OUTSIDE.failed, asText: doc().box !== 't' }),
+  deleteColumn: () => (doc().deleteColumn() ? {} : { failed: OUTSIDE.failed }),
+  deleteBox: () => (doc().deleteBox() ? {} : { failed: OUTSIDE.failed }),
+  fixWord() {
+    if (!doc().selectedText && !doc().selectWord()) return { failed: 'אין מילה לתקן' };
+    view.render(); view.focus();
+    setTimeout(quickFix.edit);
+    return {};
+  },
   size(by) {
     const size = settings.size + by;
     if (!SIZES[size]) return { failed: by > 0 ? 'זה הגודל המרבי' : 'זה הגודל המזערי' };
@@ -149,6 +166,17 @@ function execute(id) {
   return result;
 }
 function run(id) { execute(id); }
+
+const quickFix = createQuickFix({
+  box: $('fix'), board: $('board'), page: view.page, doc,
+  onFix(from, to, save) {
+    doc().replaceSelection(to);
+    view.render();
+    if (save) change({ ...settings, dictionary: addToDictionary(settings.dictionary, from, to) });
+    if (!$('panel-settings').hidden) settingsPanel.render();
+    flash(save ? 'תוקן ונשמר במילון' : 'תוקן');
+  },
+});
 
 /* ---------- זיהוי ---------- */
 
@@ -194,6 +222,7 @@ const recognizer = createRecognizer({
   },
   onReady() {
     engine.ready();
+    if (openWhenReady) { openWhenReady = false; openByKey(); }
     log.add('ready', { state: engine.state });
     renderState();
   },
@@ -244,6 +273,7 @@ function handleFinal({ text, confidence, alternatives }) {
   const now = performance.now();
   const stateBefore = engine.state;
   const r = engine.handleFinal(text, alternatives);
+  if (closing) setTimeout(closeByKey); // המקש נלחץ באמצע משפט, והמשפט הגיע
   if (r.action === 'ignored') return;
 
   const base = {
@@ -315,6 +345,8 @@ function powerOn() {
 
 function powerOff() {
   on = false;
+  openWhenReady = false;
+  clearTimeout(closing); closing = null;
   recognizer.stop();
   engine.powerOff();
   mic.release();
@@ -326,6 +358,62 @@ function powerOff() {
   renderInterim('');
   renderState();
 }
+
+/* ---------- מקלדת ושלט ---------- */
+
+let openWhenReady = false;
+let closing = null;
+
+function openByKey() {
+  if (recognizer.pending) recognizer.recycle('key'); // מה שנאמר לפני הלחיצה אינו להכתבה
+  if (!engine.openNow()) return;
+  log.add('open', { state: 'standby', detail: 'במקש' });
+  $('start').hidden = true;
+  flash('');
+  sounds.play('open');
+  renderState();
+}
+function closeByKey() {
+  clearTimeout(closing);
+  closing = null;
+  if (!engine.closeNow()) return;
+  log.add('close', { state: 'writing', detail: 'במקש' });
+  renderInterim('');
+  flash('');
+  sounds.play('close');
+  renderState();
+}
+function toggleWriting() {
+  if (!on) { openWhenReady = true; powerOn(); return; }
+  if (engine.state === 'standby') openByKey();
+  else if (engine.state === 'writing' && !closing) {
+    if (!recognizer.pending) { closeByKey(); return; }
+    closing = setTimeout(closeByKey, 2500);
+    flash('מסיים לכתוב', 2500);
+    recognizer.finishNow();
+  }
+}
+
+function pageKey(by) {
+  const b = $('board');
+  const room = by > 0 ? b.scrollHeight - b.clientHeight - b.scrollTop : b.scrollTop;
+  if (room > 4) b.scrollBy({ top: by * b.clientHeight * 0.85 });
+  else run(by > 0 ? 'boardNext' : 'boardPrev');
+}
+
+addEventListener('keydown', (e) => {
+  if (document.body.dataset.learning || $('moved').open || e.ctrlKey || e.altKey || e.metaKey) return;
+  const field = e.target.closest?.('input, select, textarea');
+  if (field) return;
+  const key = e.code || e.key;
+  if (key === settings.toggleKey && !(e.key.length === 1 && document.activeElement === view.page)) {
+    e.preventDefault(); e.stopPropagation();
+    if (!e.repeat) toggleWriting();
+  } else if (key === 'PageDown' || key === 'PageUp') {
+    e.preventDefault(); e.stopPropagation();
+    pageKey(key === 'PageDown' ? 1 : -1);
+  }
+}, true);
 
 let wakeLock = null;
 async function keepAwake() {

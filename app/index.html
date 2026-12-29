@@ -36,6 +36,14 @@
   <aside class="panel" id="panel-tools" aria-label="ארגז פקודות" hidden>
     <p class="note">כל כפתור הוא גם פקודה קולית. אפשר לומר אותה תוך כדי ההכתבה, בלי לעצור. "צבע", "מילה באדום", "שורה באדום" ו"נקודה" פועלות רק בתחילת המשפט או בסופו, או אחרי המילה "פקודה". מילים שמסמנים בעכבר מתעצבות מיד.</p>
     <div id="tools"></div>
+    <h2>מקלדת ושלט מצגות</h2>
+    <dl class="keys">
+      <dt>F2</dt><dd>פתיחה וסגירה של כתיבה. אפשר לבחור מקש אחר בהגדרות</dd>
+      <dt>PageDown, PageUp</dt><dd>הלוח הבא והקודם. כך עובד גם שלט מצגות</dd>
+      <dt>Tab</dt><dd>הטור הבא, התא הבא או השלב הבא</dd>
+      <dt>Ctrl + B, Ctrl + U</dt><dd>בולד, קו תחתון</dd>
+      <dt>Ctrl + Z, Ctrl + Y</dt><dd>ביטול, החזרה</dd>
+    </dl>
   </aside>
 
   <aside class="panel" id="panel-lessons" aria-label="שיעורים" hidden>
@@ -68,6 +76,9 @@
     <h2>מילות הפעלה</h2>
     <p class="note">אפשר לרשום כמה צורות, עם פסיק ביניהן.</p>
     <div id="keywords"></div>
+    <h2>מקש לפתיחה ולסגירה של כתיבה</h2>
+    <p class="note">לוחצים כאן, ואז על המקש או על הכפתור בשלט.</p>
+    <button type="button" id="toggleKey">F2</button>
     <details><summary>שינוי שמות הפקודות</summary><div id="phrases"></div></details>
     <h2>עוד</h2>
     <div class="button-row">
@@ -128,6 +139,17 @@
 </footer>
 
 <div id="print" aria-hidden="true"></div>
+<div id="fix" class="fix" hidden>
+  <button type="button">תיקון המילה</button>
+  <form hidden>
+    <label for="fixTo"></label>
+    <input type="text" id="fixTo" autocomplete="off">
+    <div class="button-row">
+      <button type="submit" class="primary">תיקון ושמירה במילון</button>
+      <button type="button" data-here>תיקון כאן בלבד</button>
+    </div>
+  </form>
+</div>
 <dialog id="moved" class="moved">
   <h1>הלוח פתוח עכשיו בחלון אחר</h1>
   <p>הכול נשמר. אפשר לסגור את החלון הזה.</p>

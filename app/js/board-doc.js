@@ -1,6 +1,8 @@
 // תוכן לוח אחד: שורות לוגיות, עיצוב לכל תו, הזחה, סמן, "עט" ובטל/החזר. בלי תלות במסך.
 // שורות אינן משתנות במקומן: כל עריכה יוצרת שורה חדשה, ולכן צילום מצב לביטול הוא זול.
 
+import { scripts } from './text.js';
+
 export const COLOR = 7;   // שלוש הסיביות הראשונות: 0 שחור, 1 אדום, 2 כחול, 3 ירוק
 export const BOLD = 8;
 export const UNDERLINE = 16;
@@ -12,12 +14,38 @@ const withStep = (f, step) => {
 };
 export const FONT = 768;  // שתי סיביות: 0 הפונט של הלוח, 1 רוביק, 2 דוד, 3 אריאל
 export const fontCode = (f) => (f & FONT) >> 8;
+export const SUP = 1024;
+export const SUB = 2048;
+const SCRIPT = SUP | SUB;
+const MAX_COLS = 8;
 const MAX_INDENT = 8;
 const HISTORY = 200;
 
-const make = (text = '', fmt = [], indent = 0) => ({ text, fmt, indent });
-const cut = (l, from, to = l.text.length) => make(l.text.slice(from, to), l.fmt.slice(from, to), l.indent);
-const join = (a, b) => make(a.text + b.text, [...a.fmt, ...b.fmt], a.indent);
+// box: שורה מיוחדת שתאיה מופרדים בטאב. 't' שורת טבלה עם n תאים, 'f' תרשים לרוחב, 'v' תרשים לאורך.
+// כך עיצוב, סמן, ביטול ושמירה פועלים בה כמו בכל שורה אחרת.
+const make = (text = '', fmt = [], indent = 0, box = '', n = 0) => ({ text, fmt, indent, box, n });
+const cut = (l, from, to = l.text.length) => make(l.text.slice(from, to), l.fmt.slice(from, to), l.indent, l.box, l.n);
+const join = (a, b) => make(a.text + b.text, [...a.fmt, ...b.fmt], a.indent, a.box, a.n);
+const tabs = (t) => t.split('\t').length - 1;
+const blankRow = (n) => make('\t'.repeat(n - 1), Array(n - 1).fill(0), 0, 't', n);
+const isBlank = (l) => !l.text.trim();
+
+// בשורת טבלה יש תמיד בדיוק n תאים, גם אחרי מחיקה או הדבקה
+function fixRow(l) {
+  if (l.box !== 't') return l;
+  let extra = tabs(l.text) - (l.n - 1);
+  if (!extra) return l;
+  if (extra < 0) return make(l.text + '\t'.repeat(-extra), [...l.fmt, ...Array(-extra).fill(0)], 0, 't', l.n);
+  const chars = [...l.text.split('')];
+  for (let i = chars.length - 1; extra; i--) if (chars[i] === '\t') { chars[i] = ' '; extra--; }
+  return { ...l, text: chars.join('') };
+}
+
+// התאים של שורה מיוחדת: גבולות בתוך הטקסט
+export function cells(l) {
+  let at = 0;
+  return l.text.split('\t').map((t) => { const c = { start: at, end: at + t.length }; at += t.length + 1; return c; });
+}
 const styled = (text, f) => make(text, Array(text.length).fill(f));
 const patchFmt = (f, { set = 0, clear = 0, size = 0 }) => {
   const g = (f & ~clear) | set;
@@ -35,12 +63,16 @@ export function lineRuns(line) {
   return runs;
 }
 
-export const toPlain = (lines) => lines.map((l) => '\t'.repeat(l.indent) + l.text).join('\n');
+export const toPlain = (lines) => lines.map((l) => '\t'.repeat(l.indent)
+  + (l.box === 'f' || l.box === 'v' ? l.text.replace(/\t/g, ' ← ') : l.text)).join('\n');
 
 export function parseLines(saved) {
   if (!Array.isArray(saved) || !saved.length) return [make()];
-  return saved.map(({ i = 0, r = [] }) =>
-    r.reduce((l, [text, f]) => join(l, styled(String(text), f | 0)), make('', [], i | 0)));
+  return saved.map(({ i = 0, r = [], b = '', n = 0 }) => {
+    const box = ['t', 'f', 'v'].includes(b) ? b : '';
+    const cols = box === 't' ? Math.max(1, Math.min(MAX_COLS, n | 0)) : 0;
+    return fixRow(r.reduce((l, [text, f]) => join(l, styled(String(text), f | 0)), make('', [], i | 0, box, cols)));
+  });
 }
 
 export function createBoardDoc(saved, { onChange = () => {}, font = null } = {}) {
@@ -67,6 +99,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
   function edit(fn, tag = null) {
     const before = snapshot();
     const result = fn();
+    if (lines !== before.lines && lines.some((l) => fixRow(l) !== l)) lines = lines.map(fixRow);
     if (lines === before.lines && pen === before.pen) return result;
     const now = Date.now();
     if (!(tag && tag === lastTag && now - lastAt < 1500 && undo.length)) {
@@ -81,9 +114,15 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
   }
 
   function splice(start, end, pieces) {
-    const head = cut(lines[start.line], 0, start.col);
-    const tail = cut(lines[end.line], end.col);
+    let head = cut(lines[start.line], 0, start.col);
+    let tail = cut(lines[end.line], end.col);
     const out = [...pieces];
+    const many = start.line !== end.line;
+    if (many && head.box && !start.col && (!lines[end.line].box || isBlank(tail))) head = make(); // הטבלה כולה סומנה
+    if (many && !head.box && isBlank(tail)) tail = make();
+    // מחיקה או החלפה של כמה תאים בשורה אחת מרוקנת אותם ואינה מזיזה את האחרים
+    const kept = !many && head.box === 't' ? tabs(lines[start.line].text.slice(start.col, end.col)) : 0;
+    tail = join(styled('\t'.repeat(kept), 0), tail);
     out[0] = join(head, out[0]);
     const cursor = { line: start.line + out.length - 1, col: out.at(-1).text.length };
     out[out.length - 1] = join(out.at(-1), tail);
@@ -98,10 +137,61 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
     const t = lines[line].text;
     let end = col;
     if (end > 0 && !isSpace(t[end - 1])) while (end < t.length && !isSpace(t[end])) end++;
-    while (end > 0 && isSpace(t[end - 1])) end--;
+    const from = lines[line].box ? t.lastIndexOf('\t', col - 1) + 1 : 0;
+    while (end > (col ? from : 0) && isSpace(t[end - 1])) end--;
     let start = end;
     while (start > 0 && !isSpace(t[start - 1])) start--;
     return start === end ? null : { line, start, end };
+  }
+
+  /* טבלאות ותרשימים */
+  const here = () => lines[sel.focus.line];
+  function group(at = sel.focus.line) {
+    let a = at;
+    let b = at;
+    if (lines[at].box === 't') {
+      while (a > 0 && lines[a - 1].box === 't') a--;
+      while (b < lines.length - 1 && lines[b + 1].box === 't') b++;
+    }
+    return [a, b];
+  }
+  const swap = (a, b, list) => { lines = [...lines.slice(0, a), ...list, ...lines.slice(b + 1)]; };
+  // סוף התא שמתחיל ב-col
+  const cellEnd = (line, col) => { const i = lines[line].text.indexOf('\t', col); return { line, col: i === -1 ? lines[line].text.length : i }; };
+  function nextRow() {
+    const { line } = sel.focus;
+    if (lines[line + 1]?.box !== 't') {
+      if (isBlank(lines[line]) && lines[line - 1]?.box === 't') return;
+      swap(line, line, [lines[line], blankRow(lines[line].n)]);
+    }
+    setCursor(cellEnd(line + 1, 0));
+  }
+  // הסמן עובר לשורה רגילה שאחרי הטבלה או התרשים. שורות טבלה ריקות בסוף נמחקות.
+  function leave() {
+    let [a, b] = group();
+    if (lines[a].box === 't') {
+      let last = b;
+      while (last > a && isBlank(lines[last])) last--;
+      swap(last + 1, b, []);
+      b = last;
+    }
+    if (a === b && isBlank(lines[a])) { swap(a, a, [make()]); b = a - 1; }
+    const next = lines[b + 1];
+    if (!next || next.box || !isBlank(next)) swap(b + 1, b, [make()]);
+    setCursor({ line: b + 1, col: lines[b + 1].text.length });
+  }
+  function insertBox(list) {
+    if (here().box) leave();
+    let { line } = sel.focus;
+    const fresh = isBlank(lines[line]);
+    if (!fresh) line += 1;
+    const out = [...list];
+    if (list[0].box === 't' && lines[line - 1]?.box === 't') { out.unshift(make()); }
+    const first = line + out.length - list.length;
+    const after = lines[fresh ? line + 1 : line];
+    if (!after || after.box) out.push(make()); // תמיד יש לאן לצאת
+    swap(line, fresh ? line : line - 1, out);
+    setCursor({ line: first, col: 0 });
   }
 
   function restore(from, to) {
@@ -140,14 +230,16 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
         const after = line.text.slice(at.col);
         const lead = before && !/[\s([{]$/.test(before) && !/^[.,:;?!)\]}]/.test(text) ? ' ' : '';
         const tail = after && !/^[\s.,:;?!)\]}]/.test(after) && !/[([{]$/.test(text) ? ' ' : '';
+        const { text: shownText, marks } = scripts(text);
+        const body = make(shownText, marks.map((m) => (pen & SCRIPT ? pen : pen | [0, SUP, SUB][m])));
         const leadFmt = lead ? (line.fmt[at.col - 1] & pen & ~(SIZE | FONT)) | (pen & (SIZE | FONT)) : 0;
-        splice(at, at, [join(styled(lead, leadFmt), styled(text, pen))]);
+        splice(at, at, [join(styled(lead, leadFmt), body)]);
         if (tail) {
           const c = { ...sel.focus };
           splice(c, c, [styled(tail, 0)]);
           setCursor(c);
         }
-        return text;
+        return shownText;
       });
     },
 
@@ -158,12 +250,16 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
         const { fmt } = lines[s.line];
         const inside = s.col > 0 && s.col < fmt.length && fmt[s.col - 1] === fmt[s.col];
         const f = inside ? fmt[s.col] : pen;
-        splice(s, e, String(raw).replace(/\r\n?/g, '\n').split('\n').map((part) => styled(part, f)));
+        const text = String(raw).replace(/\r\n?/g, '\n');
+        const parts = lines[s.line].box ? [text.replace(/\n$/, '').replace(/[\n\t]/g, ' ')] : text.split('\n');
+        splice(s, e, parts.map((part) => styled(part, f)));
       }, tag);
     },
 
+    // בטבלה: השורה הבאה. בתרשים: יציאה לשורה רגילה.
     newLine({ trim = true } = {}) {
       edit(() => {
+        if (here().box) { if (here().box === 't') nextRow(); else leave(); return; }
         const [s, e] = trim ? [ordered()[1], ordered()[1]] : ordered();
         const { indent } = lines[s.line];
         splice(s, e, [make(), make('', [], indent)]);
@@ -178,13 +274,15 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
 
     // טאב: קפיצה קדימה מהסמן אל הטור הבא
     tab() {
-      edit(() => {
+      if (here().box) return this.nextCell();
+      return edit(() => {
         const at = ordered()[1];
         splice(at, at, [styled('\t', pen & ~UNDERLINE)]);
       });
     },
     // מבטל את הטאב הקרוב שלפני הסמן, או הזחה של השורה משיעור ישן
     untab() {
+      if (here().box) return this.prevCell();
       const { line, col } = sel.focus;
       const i = lines[line].text.lastIndexOf('\t', col - 1);
       if (!col || i === -1) return this.indent(-1);
@@ -202,7 +300,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
       return edit(() => {
         const [s, e] = ordered();
         const next = lines.map((l, i) => {
-          if (i < s.line || i > e.line) return l;
+          if (i < s.line || i > e.line || l.box) return l;
           const indent = Math.max(0, Math.min(MAX_INDENT, l.indent + by));
           return indent === l.indent ? l : { ...l, indent };
         });
@@ -217,7 +315,26 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
       edit(() => {
         if (!collapsed()) { const [s, e] = ordered(); splice(s, e, [make()]); return; }
         const p = sel.focus;
-        const { text, indent } = lines[p.line];
+        const { text, indent, box } = lines[p.line];
+        const edge = dir < 0 ? p.col === 0 : p.col === text.length;
+        const beside = lines[p.line + dir];
+        if (box === 't' && (edge || text[dir < 0 ? p.col - 1 : p.col] === '\t')) {
+          if (dir > 0) return; // תא אינו נמחק, רק תוכנו
+          if (!edge) { setCursor({ line: p.line, col: p.col - 1 }); return; }
+          if (isBlank(lines[p.line])) {
+            swap(p.line, p.line, lines.length === 1 || !beside ? [make()] : []);
+            setCursor(beside ? { line: p.line - 1, col: beside.text.length } : { line: 0, col: 0 });
+          }
+          return;
+        }
+        if (edge && box && dir < 0) { if (isBlank(lines[p.line])) { swap(p.line, p.line, [make()]); setCursor({ line: p.line, col: 0 }); } return; }
+        if (edge && beside?.box && !(dir < 0 && indent)) {
+          if (dir > 0) return;
+          const end = { line: p.line - 1, col: beside.text.length };
+          if (!text && lines.length > p.line + 1) swap(p.line, p.line, []);
+          setCursor(end);
+          return;
+        }
         if (dir < 0) {
           if (p.col === 0) {
             if (unit === 'char' && indent) { replaceLine(p.line, { ...lines[p.line], indent: indent - 1 }); return; }
@@ -226,7 +343,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
           }
           const left = text.slice(0, p.col);
           const n = unit === 'char' ? [...left].at(-1).length
-            : unit === 'word' ? left.match(/\S*\s*$/)[0].length : left.length;
+            : unit === 'word' ? left.match(box ? /[^\s]*[^\S\t]*$/ : /\S*\s*$/)[0].length : left.length - (box ? left.lastIndexOf('\t') + 1 : 0);
           splice({ line: p.line, col: p.col - n }, p, [make()]);
         } else {
           if (p.col === text.length) {
@@ -235,7 +352,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
           }
           const right = text.slice(p.col);
           const n = unit === 'char' ? [...right][0].length
-            : unit === 'word' ? right.match(/^\s*\S*/)[0].length : right.length;
+            : unit === 'word' ? right.match(box ? /^[^\S\t]*\S*/ : /^\s*\S*/)[0].length : (box && right.includes('\t') ? right.indexOf('\t') : right.length);
           splice(p, { line: p.line, col: p.col + n }, [make()]);
         }
       }, `erase${unit}${dir}`);
@@ -249,9 +366,9 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
         const removed = text.slice(w.start, w.end);
         let { start } = w;
         let { end } = w;
-        if (start === 0 && end < text.length) end++; // בתחילת שורה לא נשאר רווח מיותם
+        if ((start === 0 || text[start - 1] === '\t') && text[end] === ' ') end++; // בתחילת שורה או תא לא נשאר רווח מיותם
         else while (start > 0 && text[start - 1] === ' ') start--; // הטאב נשאר, כדי שהטור לא יזוז
-        if (sel.focus.col > end && !text.slice(end).trim()) end = text.length;
+        if (!lines[w.line].box && sel.focus.col > end && !text.slice(end).trim()) end = text.length;
         splice({ line: w.line, col: start }, { line: w.line, col: end }, [make()]);
         return removed;
       });
@@ -261,8 +378,17 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
     deleteLine() {
       return edit(() => {
         const { line } = sel.focus;
-        const removed = lines[line].text;
-        if (removed) {
+        const { box, n } = lines[line];
+        const removed = lines[line].text.replace(/\t/g, ' ').trim() && lines[line].text;
+        if (box) {
+          if (box === 't' && removed) swap(line, line, [blankRow(n)]);
+          else if (box === 't' && group()[0] !== group()[1]) swap(line, line, []);
+          else swap(line, line, [make()]);
+          const to = lines[line]?.box || !lines[line - 1]?.box || removed ? line : line - 1;
+          setCursor({ line: Math.min(to, lines.length - 1), col: 0 });
+          return removed.replace(/\t/g, ' | ');
+        }
+        if (removed || lines[line].text) {
           replaceLine(line, make('', [], lines[line].indent));
           setCursor({ line, col: 0 });
         } else if (lines.length > 1) {
@@ -292,6 +418,105 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
       const now = collapsed() ? pen : lines[s.line].fmt[s.col] ?? 0;
       return this.style(now & bit ? { clear: bit } : { set: bit });
     },
+    get box() { return here().box; },
+    startTable(n) { return edit(() => { insertBox([blankRow(n), blankRow(n)]); return true; }); },
+    startFlow(kind) { return edit(() => { insertBox([make('', [], 0, kind)]); return true; }); },
+    nextCell() {
+      if (!here().box) return false;
+      return edit(() => {
+        const { line, col } = sel.focus;
+        const { text, box } = lines[line];
+        const next = text.indexOf('\t', col);
+        if (next !== -1) setCursor(cellEnd(line, next + 1));
+        else if (box === 't') nextRow();
+        else if (text.slice(text.lastIndexOf('\t') + 1).trim()) {
+          replaceLine(line, join(lines[line], styled('\t', 0)));
+          setCursor({ line, col: text.length + 1 });
+        }
+        return true;
+      });
+    },
+    prevCell() {
+      if (!here().box) return false;
+      const { line, col } = sel.focus;
+      const i = col ? lines[line].text.lastIndexOf('\t', col - 1) : -1;
+      if (i !== -1) setCursor({ line, col: i });
+      else if (here().box === 't' && lines[line - 1]?.box === 't') setCursor({ line: line - 1, col: lines[line - 1].text.length });
+      return true;
+    },
+    endBox() { return here().box ? edit(() => { leave(); return true; }) : false; },
+    addColumn() {
+      if (here().box !== 't' || here().n >= MAX_COLS) return false;
+      return edit(() => {
+        const [a, b] = group();
+        const { line } = sel.focus;
+        lines = lines.map((l, i) => (i < a || i > b ? l : make(`${l.text}\t`, [...l.fmt, 0], 0, 't', l.n + 1)));
+        setCursor({ line, col: lines[line].text.length });
+        return true;
+      });
+    },
+    deleteColumn() {
+      if (here().box !== 't' || here().n < 2) return false;
+      return edit(() => {
+        const [a, b] = group();
+        const { line, col } = sel.focus;
+        const k = tabs(lines[line].text.slice(0, col));
+        lines = lines.map((l, i) => {
+          if (i < a || i > b) return l;
+          const c = cells(l)[k];
+          const from = k ? c.start - 1 : 0;
+          const to = k ? c.end : c.end + 1;
+          return make(l.text.slice(0, from) + l.text.slice(to), [...l.fmt.slice(0, from), ...l.fmt.slice(to)], 0, 't', l.n - 1);
+        });
+        setCursor({ line, col: cells(lines[line])[Math.max(0, k - 1)].end });
+        return true;
+      });
+    },
+    deleteBox() {
+      if (!here().box) return false;
+      return edit(() => { const [a, b] = group(); swap(a, b, [make()]); setCursor({ line: a, col: 0 }); return true; });
+    },
+
+    // הטקסט המסומן, אם הוא בתוך שורה ותא אחד
+    get selectedText() {
+      const [s, e] = ordered();
+      const t = s.line === e.line ? lines[s.line].text.slice(s.col, e.col) : '';
+      return t.includes('\t') ? '' : t;
+    },
+    selectWord() {
+      const w = wordAtCursor();
+      if (!w) return false;
+      const t = lines[w.line].text;
+      while (w.end - 1 > w.start && /[.,:;?!)\]}]/.test(t[w.end - 1])) w.end--;
+      while (w.start < w.end - 1 && /[([{]/.test(t[w.start])) w.start++;
+      sel = { anchor: { line: w.line, col: w.start }, focus: { line: w.line, col: w.end } };
+      return true;
+    },
+    // תיקון מילה מסומנת: העיצוב שלה נשמר
+    replaceSelection(raw) {
+      return edit(() => {
+        const [s, e] = ordered().map((p) => ({ ...p })); // לחיצה כפולה ב-Windows מסמנת גם את הרווח
+        const { text: t } = lines[s.line];
+        while (s.col < e.col && isSpace(t[s.col])) s.col++;
+        while (e.col > s.col && isSpace(t[e.col - 1])) e.col--;
+        const base = lines[s.line].fmt[s.col] & ~SCRIPT;
+        const { text, marks } = scripts(String(raw).trim());
+        splice(s, e, [make(text, marks.map((m) => base | [0, SUP, SUB][m]))]);
+      });
+    },
+
+    // הספרות והסימנים שבסוף המילה האחרונה: CO2, Na+
+    styleTail(patch) {
+      return edit(() => {
+        const w = wordAtCursor();
+        const m = w && lines[w.line].text.slice(w.start, w.end).match(/[\d+-]+(?=[.,:;?!)]*$)/);
+        if (!m) return false;
+        const from = w.start + m.index;
+        replaceLine(w.line, { ...lines[w.line], fmt: lines[w.line].fmt.map((f, c) => (c >= from && c < from + m[0].length ? patchFmt(f, patch) : f)) });
+        return true;
+      });
+    },
+
     styleScope(scope, patch) {
       return edit(() => {
         const { line } = sel.focus;
@@ -320,6 +545,8 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
 
     undo: () => restore(undo, redo),
     redo: () => restore(redo, undo),
-    serialize: () => lines.map((l) => (l.indent ? { i: l.indent, r: lineRuns(l) } : { r: lineRuns(l) })),
+    serialize: () => lines.map((l) => ({
+      ...(l.indent && { i: l.indent }), ...(l.box && { b: l.box }), ...(l.n && { n: l.n }), r: lineRuns(l),
+    })),
   };
 }

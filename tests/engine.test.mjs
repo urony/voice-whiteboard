@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { COMMANDS, commandById } from '../app/js/commands.js';
 import { compactSettings, defaults, engineConfig, mergeSettings, validateSettings } from '../app/js/settings.js';
 import { createEngine } from '../app/js/engine.js';
-import { createBoardDoc, fontCode, sizeStep, toPlain, BOLD, UNDERLINE } from '../app/js/board-doc.js';
-import { normalize, displaySegments, applyDictionary } from '../app/js/text.js';
+import { createBoardDoc, fontCode, sizeStep, toPlain, BOLD, SUB, SUP, UNDERLINE } from '../app/js/board-doc.js';
+import { normalize, displaySegments, applyDictionary, scripts } from '../app/js/text.js';
+import { addToDictionary } from '../app/js/quick-fix.js';
 
 const text = (doc) => doc.lines.map((l) => l.text);
 function setup(open = true, settings = defaults()) {
@@ -266,6 +267,87 @@ test('color at the start of a sentence, as said in class', () => {
   assert.deepEqual(ran, ['colorRed', 'newLine', 'colorBlack']); assert.equal(doc.lines[0].fmt[0], 1);
 });
 
+test('table by voice in one breath, next row grows, end cleans up', () => {
+  const s = setup();
+  s.say('הורמונים שורה חדשה טבלה 3 עמודות הורמון תא הבא בלוטה תא הבא השפעה שורה הבאה אינסולין תא הבא לבלב', 'תא הבא', 'מוריד סוכר תא הבא גלוקגון', 'שורה חדשה', 'סוף טבלה המשך');
+  assert.deepEqual(text(s.doc), ['הורמונים', 'הורמון\tבלוטה\tהשפעה', 'אינסולין\tלבלב\tמוריד סוכר', 'גלוקגון\t\t', 'המשך']);
+  assert.deepEqual(s.doc.lines.map((l) => l.box), ['', 't', 't', 't', '']);
+  assert.deepEqual(createBoardDoc(s.doc.serialize()).lines, s.doc.lines);
+  assert.equal(toPlain(s.doc.lines).split('\n')[2], 'אינסולין\tלבלב\tמוריד סוכר');
+});
+
+test('table keeps its shape: erase, select across cells, delete line, columns, undo', () => {
+  const s = setup(); const { doc } = s;
+  s.say('טבלה שתי עמודות א תא הבא ב שורה הבאה ג תא הבא ד');
+  const shape = () => doc.lines.filter((l) => l.box === 't').every((l) => l.text.split('\t').length === l.n);
+  doc.select({ line: 1, col: 2 }); doc.erase('char', -1); assert.deepEqual(text(doc).slice(0, 2), ['א\tב', 'ג\tד']); assert.equal(doc.cursor.col, 1);
+  doc.erase('char', 1); doc.select({ line: 0, col: 0 }); doc.erase('char', -1); assert.deepEqual(text(doc).slice(0, 2), ['א\tב', 'ג\tד']);
+  doc.select({ line: 0, col: 0 }, { line: 0, col: 3 }); doc.type('x'); assert.equal(doc.lines[0].text, 'x\t'); assert.equal(doc.cursor.col, 1);
+  doc.undo(); assert.equal(doc.lines[0].text, 'א\tב');
+  doc.select({ line: 0, col: 2 }, { line: 1, col: 1 }); doc.type('y'); assert.ok(shape()); doc.undo();
+  doc.select({ line: 0, col: 1 }); doc.type('1\n2\t3'); assert.equal(doc.lines[0].text, 'א1 2 3\tב'); doc.undo();
+  s.say('הוסף עמודה חדש'); assert.equal(doc.lines[0].text, 'א\tב\tחדש'); assert.ok(shape());
+  s.say('תא קודם', 'פקודה מחק עמודה'); assert.deepEqual(text(doc).slice(0, 2), ['א\tחדש', 'ג\t']);
+  s.say('פקודה מחק שורה'); assert.deepEqual(text(doc).slice(0, 2), ['\t', 'ג\t']);
+  s.say('פקודה מחק שורה'); assert.deepEqual(text(doc), ['ג\t', '']);
+  s.say('פקודה בטל', 'פקודה בטל', 'פקודה מחק טבלה'); assert.deepEqual(text(doc), ['', '']);
+  s.say('פקודה בטל'); assert.equal(doc.lines[0].text, 'א\tחדש');
+  doc.select({ line: 0, col: 0 }, { line: doc.lines.length - 1, col: 0 }); doc.erase('char', -1); assert.deepEqual(doc.lines.map((l) => [l.text, l.box]), [['', '']]);
+});
+
+test('every edit on random boards keeps rows whole and the cursor inside', () => {
+  let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (let round = 0; round < 60; round++) {
+    const doc = createBoardDoc();
+    const acts = [
+      () => doc.insertText('מילה CO2'), () => doc.type('a b'), () => doc.type('x\ny\tz'), () => doc.newLine(), () => doc.newLine({ trim: false }), () => doc.tab(), () => doc.untab(),
+      () => doc.startTable(2 + rnd(4)), () => doc.startFlow(rnd(2) ? 'f' : 'v'), () => doc.nextCell(), () => doc.prevCell(), () => doc.endBox(), () => doc.addColumn(), () => doc.deleteColumn(), () => doc.deleteBox(),
+      () => doc.erase(['char', 'word', 'line'][rnd(3)], rnd(2) ? 1 : -1), () => doc.erase('char', -1), () => doc.deleteWord(), () => doc.deleteLine(), () => doc.undo(), () => doc.redo(), () => doc.indent(1), () => doc.style({ set: BOLD }),
+      () => { const p = () => { const line = rnd(doc.lines.length); return { line, col: rnd(doc.lines[line].text.length + 1) }; }; if (rnd(2)) doc.select(p()); else doc.select(p(), p()); },
+    ];
+    for (let i = 0; i < 150; i++) {
+      const k = rnd(acts.length); acts[k]();
+      for (const l of doc.lines) {
+        assert.equal(l.text.length, l.fmt.length, `${round}/${i}/${k}`);
+        if (l.box === 't') assert.equal(l.text.split('\t').length, l.n, `${round}/${i}/${k}`);
+      }
+      const { line, col } = doc.cursor; assert.ok(doc.lines[line] && col >= 0 && col <= doc.lines[line].text.length, `${round}/${i}/${k} ${line},${col}`);
+      assert.ok(!doc.lines.at(-1).box || k >= 0);
+    }
+    assert.deepEqual(createBoardDoc(doc.serialize()).lines, doc.lines);
+  }
+});
+
+test('flow diagram: steps, exit with new line, words outside a table stay text', () => {
+  const s = setup();
+  s.say('תרשים זרימה עלייה בגלוקוז שלב הבא הפרשת אינסולין', 'שלב הבא', 'ירידה בגלוקוז', 'שורה חדשה', 'סיכום');
+  assert.deepEqual(text(s.doc), ['עלייה בגלוקוז\tהפרשת אינסולין\tירידה בגלוקוז', 'סיכום']); assert.equal(s.doc.lines[0].box, 'f');
+  assert.equal(toPlain(s.doc.lines).split('\n')[0], 'עלייה בגלוקוז ← הפרשת אינסולין ← ירידה בגלוקוז');
+  s.say('שורה חדשה', 'בסוף עובר תרשים זרימה של הדם'); assert.equal(s.doc.box, '');
+});
+
+test('formulas get small digits by themselves, other terms do not', () => {
+  const m = (t) => { const r = scripts(t); return [r.text, r.marks.join('')]; };
+  assert.deepEqual(m('co2'), ['CO2', '002']); assert.deepEqual(m('Ca2+'), ['Ca2+', '0011']); assert.deepEqual(m('hco3-,'), ['HCO3-,', '000210']);
+  assert.deepEqual(m('ה-H2O'), ['ה-H2O', '00020']); assert.deepEqual(m('וCO2'), ['וCO2', '0002']);
+  for (const t of ['P53 B12 H1N1 T3 110 mg/dL COVID-19']) assert.ok(!/[12]/.test(m(t)[1]), t);
+  const s = setup(); s.say('ריכוז CO2 בדם', 'VEGF2', 'מספר למטה', 'כתב עילי', 'א', 'כתב רגיל', 'ב');
+  const f = s.doc.lines[0].fmt; const { text: t } = s.doc.lines[0];
+  assert.equal(f[t.indexOf('2')], SUB); assert.equal(f[t.indexOf('VEGF2') + 4], SUB); assert.equal(f.at(-3), SUP); assert.equal(f.at(-1), 0);
+});
+
+test('quick fix: replaces with its format, dictionary updated once', () => {
+  const s = setup(); s.say('בולד', 'הנפרון,', 'כתב רגיל');
+  assert.ok(s.doc.selectWord()); assert.equal(s.doc.selectedText, 'הנפרון'); s.doc.replaceSelection('Nephron');
+  assert.equal(text(s.doc)[0], 'Nephron,'); assert.equal(s.doc.lines[0].fmt[0], BOLD);
+  let d = addToDictionary([], 'נפרון', 'Nefron'); d = addToDictionary(d, 'Nefron', 'Nephron'); assert.deepEqual(d, [{ from: 'נפרון', to: 'Nephron' }]);
+  assert.deepEqual(addToDictionary(d, '...', 'x'), d);
+});
+
+test('key opens and closes only from the right state', () => {
+  const s = setup(false); assert.equal(s.e.closeNow(), false); assert.ok(s.e.openNow()); assert.equal(s.e.openNow(), false); assert.ok(s.e.closeNow()); assert.equal(s.e.state, 'standby');
+});
+
 test('dictionary: whole words, longest first, punctuation kept, commands come first', () => {
   const d = [{ from: 'גלוקוז', to: 'Glucose' }, { from: 'גלוקוז בדם', to: 'BG' }, { from: 'מיליגרם לדציליטר', to: 'mg/dL' }, { from: 'טאב', to: 'X' }];
   assert.equal(applyDictionary('ריכוז גלוקוז בדם הוא 110 מיליגרם לדציליטר.', d), 'ריכוז BG הוא 110 mg/dL.');
@@ -282,7 +364,7 @@ test('settings: defaults valid, duplicates and closing word rejected, merge fill
   const empty = defaults(); empty.open = ['']; assert.ok(validateSettings(empty).length);
   const m = mergeSettings({ open: ['מלפפון'], phrases: { bold: ['עבה'] }, size: 99 });
   assert.deepEqual(m.open, ['מלפפון']); assert.deepEqual(m.phrases.bold, ['עבה']);
-  assert.deepEqual(m.phrases.tab, undefined); assert.deepEqual(m.phrases.newLine, ['שורה חדשה']); assert.equal(m.size, 3);
+  assert.deepEqual(m.phrases.tab, undefined); assert.deepEqual(m.phrases.newLine, defaults().phrases.newLine); assert.equal(m.size, 3);
   const old = { ...defaults(), phrases: { ...defaults().phrases, period: ['שים נקודה'], bold: ['עבה'] } };
   assert.deepEqual(mergeSettings(old).phrases.period, defaults().phrases.period);
   assert.deepEqual(mergeSettings(old).phrases.bold, ['עבה']);
