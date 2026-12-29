@@ -4,6 +4,12 @@
 export const COLOR = 7;   // שלוש הסיביות הראשונות: 0 שחור, 1 אדום, 2 כחול, 3 ירוק
 export const BOLD = 8;
 export const UNDERLINE = 16;
+export const SIZE = 224;  // שלוש סיביות: 0 רגיל, 1 עד 3 גדול יותר, 4 עד 6 קטן יותר
+export const sizeStep = (f) => { const n = (f & SIZE) >> 5; return n > 3 ? 3 - n : n; };
+const withStep = (f, step) => {
+  const n = Math.max(-3, Math.min(3, step));
+  return (f & ~SIZE) | ((n < 0 ? 3 - n : n) << 5);
+};
 const MAX_INDENT = 8;
 const HISTORY = 200;
 
@@ -11,7 +17,10 @@ const make = (text = '', fmt = [], indent = 0) => ({ text, fmt, indent });
 const cut = (l, from, to = l.text.length) => make(l.text.slice(from, to), l.fmt.slice(from, to), l.indent);
 const join = (a, b) => make(a.text + b.text, [...a.fmt, ...b.fmt], a.indent);
 const styled = (text, f) => make(text, Array(text.length).fill(f));
-const patchFmt = (f, { set = 0, clear = 0 }) => (f & ~clear) | set;
+const patchFmt = (f, { set = 0, clear = 0, size = 0 }) => {
+  const g = (f & ~clear) | set;
+  return size ? withStep(g, sizeStep(g) + size) : g;
+};
 const isSpace = (c) => /\s/.test(c);
 
 export function lineRuns(line) {
@@ -129,7 +138,7 @@ export function createBoardDoc(saved, { onChange = () => {} } = {}) {
         const after = line.text.slice(at.col);
         const lead = before && !/[\s([{]$/.test(before) && !/^[.,:;?!)\]}]/.test(text) ? ' ' : '';
         const tail = after && !/^[\s.,:;?!)\]}]/.test(after) && !/[([{]$/.test(text) ? ' ' : '';
-        const leadFmt = lead ? line.fmt[at.col - 1] & pen : 0;
+        const leadFmt = lead ? (line.fmt[at.col - 1] & pen & ~SIZE) | (pen & SIZE) : 0;
         splice(at, at, [join(styled(lead, leadFmt), styled(text, pen))]);
         if (tail) {
           const c = { ...sel.focus };
@@ -147,10 +156,7 @@ export function createBoardDoc(saved, { onChange = () => {} } = {}) {
         const { fmt } = lines[s.line];
         const inside = s.col > 0 && s.col < fmt.length && fmt[s.col - 1] === fmt[s.col];
         const f = inside ? fmt[s.col] : pen;
-        splice(s, e, String(raw).replace(/\r\n?/g, '\n').split('\n').map((part) => {
-          const text = part.replace(/^\t+/, '');
-          return { ...styled(text.replace(/\t/g, ' '), f), indent: Math.min(MAX_INDENT, part.length - text.length) };
-        }));
+        splice(s, e, String(raw).replace(/\r\n?/g, '\n').split('\n').map((part) => styled(part, f)));
       }, tag);
     },
 
@@ -168,6 +174,28 @@ export function createBoardDoc(saved, { onChange = () => {} } = {}) {
       });
     },
 
+    // טאב: קפיצה קדימה מהסמן אל הטור הבא
+    tab() {
+      edit(() => {
+        const at = ordered()[1];
+        splice(at, at, [styled('\t', pen & ~UNDERLINE)]);
+      });
+    },
+    // מבטל את הטאב הקרוב שלפני הסמן, או הזחה של השורה משיעור ישן
+    untab() {
+      const { line, col } = sel.focus;
+      const i = lines[line].text.lastIndexOf('\t', col - 1);
+      if (!col || i === -1) return this.indent(-1);
+      return edit(() => {
+        const { text } = lines[line];
+        const gap = i > 0 && i + 1 < text.length && !isSpace(text[i - 1]) && !isSpace(text[i + 1]) ? ' ' : '';
+        splice({ line, col: i }, { line, col: i + 1 }, [styled(gap, 0)]);
+        setCursor({ line, col: col - 1 + gap.length });
+        return true;
+      });
+    },
+
+    // הזזה של שורות שלמות: רק כשמסמנים כמה שורות ולוחצים Tab
     indent(by) {
       return edit(() => {
         const [s, e] = ordered();
@@ -220,7 +248,7 @@ export function createBoardDoc(saved, { onChange = () => {} } = {}) {
         let { start } = w;
         let { end } = w;
         if (start === 0 && end < text.length) end++; // בתחילת שורה לא נשאר רווח מיותם
-        else while (start > 0 && isSpace(text[start - 1])) start--;
+        else while (start > 0 && text[start - 1] === ' ') start--; // הטאב נשאר, כדי שהטור לא יזוז
         if (sel.focus.col > end && !text.slice(end).trim()) end = text.length;
         splice({ line: w.line, col: start }, { line: w.line, col: end }, [make()]);
         return removed;
@@ -252,7 +280,7 @@ export function createBoardDoc(saved, { onChange = () => {} } = {}) {
         lines = lines.map((l, i) => (i < s.line || i > e.line ? l : {
           ...l,
           fmt: l.fmt.map((f, c) =>
-            ((i === s.line && c < s.col) || (i === e.line && c >= e.col) ? f : patchFmt(f, patch))),
+            ((i === s.line && c < s.col) || (i === e.line && c >= e.col) || l.text[c] === '\t' ? f : patchFmt(f, patch))),
         }));
         return 'selection';
       });
@@ -267,7 +295,7 @@ export function createBoardDoc(saved, { onChange = () => {} } = {}) {
         const { line } = sel.focus;
         const w = scope === 'line' ? { line, start: 0, end: lines[line].text.length } : wordAtCursor();
         if (!w || w.start === w.end) return false;
-        replaceLine(line, { ...lines[line], fmt: lines[line].fmt.map((f, c) => (c >= w.start && c < w.end ? patchFmt(f, patch) : f)) });
+        replaceLine(line, { ...lines[line], fmt: lines[line].fmt.map((f, c) => (c >= w.start && c < w.end && lines[line].text[c] !== '\t' ? patchFmt(f, patch) : f)) });
         return true;
       });
     },

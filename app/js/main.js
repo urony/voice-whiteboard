@@ -117,8 +117,14 @@ function applySettings() {
 
 const operations = {
   newLine: () => doc().newLine(),
-  indent: (by) => (doc().indent(by) ? {} : { failed: by > 0 ? 'אי אפשר להזיח יותר' : 'השורה כבר בקצה' }),
-  style: (patch) => { doc().style(patch); },
+  tab: () => { doc().tab(); },
+  untab: () => (doc().untab() ? {} : { failed: 'אין טאב לפני הסמן' }),
+  style(patch) {
+    const was = doc().pen;
+    const on = doc().style(patch);
+    if (patch.size && on === 'pen' && doc().pen === was) return { failed: patch.size > 0 ? 'זה הגודל המרבי' : 'זה הגודל המזערי' };
+    return {};
+  },
   styleScope: (scope, patch) => { doc().styleScope(scope, patch); },
   symbol: (s) => { doc().insertText(s); },
   size(by) {
@@ -476,8 +482,8 @@ $('lessonNew').onclick = $('startNew').onclick = () => { openLesson(newLesson())
 $('boardPrev').onclick = () => goBoard(-1);
 $('boardNext').onclick = () => goBoard(1);
 $('boardNew').onclick = () => run('boardNew');
-$('sizeUp').onclick = () => run('bigger');
-$('sizeDown').onclick = () => run('smaller');
+$('sizeUp').onclick = () => run('boardBigger');
+$('sizeDown').onclick = () => run('boardSmaller');
 
 const allBoards = () => docs.map((d, i) => ({ number: i + 1, lines: d.lines })).filter((b) => b.lines.some((l) => l.text.trim()));
 const thisBoard = () => [{ number: index + 1, lines: doc().lines }];

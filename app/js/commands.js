@@ -1,15 +1,15 @@
 // ארגז הפקודות. phrases הם ביטויי ברירת המחדל. את כולם אפשר לשנות במסך ההגדרות.
 // prefixed: מוחקת או מחליפה תצוגה, ולכן נאמרת רק אחרי "פקודה".
-// edge: גם צירוף טבעי במשפט, ולכן בלי "פקודה" היא פועלת רק בסוף קטע הדיבור. true לכל הפקודה, או רשימת ביטויים.
-import { BOLD, COLOR, UNDERLINE } from './board-doc.js';
+// edge: גם צירוף טבעי במשפט, ולכן בלי "פקודה" היא פועלת רק בתחילת קטע הדיבור או בסופו. true לכל הפקודה, או רשימת ביטויים.
+import { BOLD, COLOR, SIZE, UNDERLINE } from './board-doc.js';
 
 const COLORS = [['Red', 'אדום', 1], ['Blue', 'כחול', 2], ['Green', 'ירוק', 3], ['Black', 'שחור', 0]];
 const color = (n) => ({ clear: COLOR, set: n });
 
 export const COMMANDS = [
   { id: 'newLine', group: 'שורות', phrases: ['שורה חדשה'], op: ['newLine'] },
-  { id: 'indent', group: 'שורות', phrases: ['טאב', 'tab'], op: ['indent', 1] },
-  { id: 'outdent', group: 'שורות', phrases: ['טאב אחורה', 'tab אחורה'], op: ['indent', -1] },
+  { id: 'indent', group: 'שורות', phrases: ['טאב', 'tab'], op: ['tab'] },
+  { id: 'outdent', group: 'שורות', phrases: ['טאב אחורה', 'tab אחורה'], op: ['untab'] },
 
   { id: 'bold', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בולד', 'bold', 'כתב מודגש', 'עם הדגשה'], op: ['style', { set: BOLD }] },
   { id: 'boldOff', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בלי בולד', 'בלי bold', 'בלי הדגשה'], op: ['style', { clear: BOLD }] },
@@ -17,7 +17,10 @@ export const COMMANDS = [
   { id: 'underlineOff', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בלי קו תחתון', 'בלי אנדרליין', 'בלי underline'], op: ['style', { clear: UNDERLINE }] },
   ...COLORS.map(([k, he, n]) => (
     { id: `color${k}`, group: 'עיצוב של מה שייכתב מעכשיו', phrases: [`צבע ${he}`], edge: true, op: ['style', color(n)] })),
-  { id: 'plain', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['כתב רגיל'], op: ['style', { clear: BOLD | UNDERLINE | COLOR }] },
+  { id: 'plain', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['כתב רגיל'], op: ['style', { clear: BOLD | UNDERLINE | COLOR | SIZE }] },
+  { id: 'bigger', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['כתב גדול יותר'], op: ['style', { size: 1 }] },
+  { id: 'smaller', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['כתב קטן יותר'], op: ['style', { size: -1 }] },
+  { id: 'sizeNormal', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['גודל רגיל'], op: ['style', { clear: SIZE }] },
 
   { id: 'boldWord', group: 'עיצוב של המילה האחרונה', phrases: ['הדגש מילה'], op: ['styleScope', 'word', { set: BOLD }] },
   { id: 'underlineWord', group: 'עיצוב של המילה האחרונה', phrases: ['קו מתחת למילה'], op: ['styleScope', 'word', { set: UNDERLINE }] },
@@ -26,14 +29,16 @@ export const COMMANDS = [
 
   { id: 'boldLine', group: 'עיצוב של כל השורה', phrases: ['הדגש שורה'], op: ['styleScope', 'line', { set: BOLD }] },
   { id: 'underlineLine', group: 'עיצוב של כל השורה', phrases: ['קו מתחת לשורה'], op: ['styleScope', 'line', { set: UNDERLINE }] },
+  { id: 'lineBigger', group: 'עיצוב של כל השורה', phrases: ['שורה גדולה יותר'], op: ['styleScope', 'line', { size: 1 }] },
+  { id: 'lineSmaller', group: 'עיצוב של כל השורה', phrases: ['שורה קטנה יותר'], op: ['styleScope', 'line', { size: -1 }] },
   ...COLORS.map(([k, he, n]) => (
     { id: `line${k}`, group: 'עיצוב של כל השורה', phrases: [`שורה ב${he}`], edge: true, op: ['styleScope', 'line', color(n)] })),
 
-  { id: 'bigger', group: 'גודל ופונט של הלוח', phrases: ['כתב גדול יותר'], op: ['size', 1] },
-  { id: 'smaller', group: 'גודל ופונט של הלוח', phrases: ['כתב קטן יותר'], op: ['size', -1] },
-  { id: 'fontRubik', group: 'גודל ופונט של הלוח', phrases: ['פונט רוביק'], op: ['font', 'rubik'] },
-  { id: 'fontDavid', group: 'גודל ופונט של הלוח', phrases: ['פונט דוד', 'פונט דויד'], op: ['font', 'david'] },
-  { id: 'fontArial', group: 'גודל ופונט של הלוח', phrases: ['פונט אריאל'], op: ['font', 'arial'] },
+  { id: 'boardBigger', group: 'כל הלוח', phrases: ['כל הלוח גדול יותר'], op: ['size', 1] },
+  { id: 'boardSmaller', group: 'כל הלוח', phrases: ['כל הלוח קטן יותר'], op: ['size', -1] },
+  { id: 'fontRubik', group: 'כל הלוח', phrases: ['פונט רוביק'], op: ['font', 'rubik'] },
+  { id: 'fontDavid', group: 'כל הלוח', phrases: ['פונט דוד', 'פונט דויד'], op: ['font', 'david'] },
+  { id: 'fontArial', group: 'כל הלוח', phrases: ['פונט אריאל'], op: ['font', 'arial'] },
 
   ...[['period', ['נקודה', 'שים נקודה'], '.', ['נקודה']], ['comma', ['פסיק', 'שים פסיק'], ','],
     ['colon', ['נקודתיים', 'שים נקודתיים'], ':'], ['question', ['סימן שאלה', 'שים סימן שאלה'], '?', ['סימן שאלה']],

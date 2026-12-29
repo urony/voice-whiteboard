@@ -35,7 +35,7 @@ export function splitAtPhrase(text, variants) {
 }
 
 // לתצוגה בלבד: מספר עם יחידה באנגלית, או סימן כמו Na+, חייבים להישאר יחד משמאל לימין.
-const LTR_RUN = /\d[\d.,]*\s?[A-Za-zµμ%][A-Za-z0-9µμ%²³/]*|[A-Za-z][A-Za-z0-9]*(?:[+]+|-(?=\s|$))/g;
+const LTR_RUN = /\d[\d.,]*[ \u00A0]?[A-Za-zµμ%][A-Za-z0-9µμ%²³/]*|[A-Za-z][A-Za-z0-9]*(?:[+]+|-(?=\s|$))/g;
 export function displaySegments(text) {
   const out = [];
   let last = 0;

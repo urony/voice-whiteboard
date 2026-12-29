@@ -28,7 +28,7 @@ export function createEngine({ config: initial, execute, write, mark = () => nul
   const prefixes = () => config.prefix.map(split).filter((p) => p.length);
 
   // כללים: אחרי "פקודה" כל פקודה פועלת בכל מקום בקטע.
-  // בלי "פקודה": פקודה רגילה פועלת בכל מקום, ופקודה שהיא גם צירוף טבעי ("צבע אדום") רק בסוף הקטע.
+  // בלי "פקודה": פקודה רגילה פועלת בכל מקום, ופקודה שהיא גם צירוף טבעי ("צבע אדום") רק בתחילת הקטע או בסופו.
   // מחיקה, ביטול והחלפת לוח פועלים רק אחרי "פקודה".
   function parse(text, afterPrefix = false) {
     const tokens = words(text);
@@ -36,8 +36,9 @@ export function createEngine({ config: initial, execute, write, mark = () => nul
     tokens.forEach((t, index) => split(t).forEach((word) => flat.push({ word, index })));
     const at = (i, target) => i + target.length <= flat.length && target.every((w, k) => flat[i + k].word === w);
 
+    const atStart = (i) => flat[i].index === from && !parts.some((p) => p.kind === 'text');
     const commandAt = (i, explicit) => entries.find((e) => at(i, e.target) && (explicit
-      || (!e.needsPrefix && (!e.edge || onlyCommands(i + e.target.length)))));
+      || (!e.needsPrefix && (!e.edge || atStart(i) || onlyCommands(i + e.target.length)))));
     function onlyCommands(i) {
       if (i >= flat.length) return true;
       const p = prefixes().find((x) => at(i, x));

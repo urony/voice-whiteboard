@@ -73,10 +73,9 @@ export function createBoardView(scroller, { onEdit, onSave }) {
       // סוף שורה: תמיד בקצה השמאלי, גם אחרי מילה באנגלית
       r.selectNodeContents(div);
       const rects = [...r.getClientRects()];
-      const low = Math.max(...rects.map((b) => b.bottom));
-      const row = rects.filter((b) => b.bottom > low - b.height / 2);
-      x = Math.min(...row.map((b) => b.left));
-      ({ top, height } = row[0]);
+      const low = rects.reduce((a, b) => (b.bottom > a.bottom ? b : a));
+      const row = rects.filter((b) => (b.top + b.bottom) / 2 > low.top); // גדלים שונים באותה שורה
+      ({ left: x, top, height } = row.reduce((a, b) => (b.left < a.left ? b : a)));
     } else if (node.nodeType === 3) {
       r.setStart(node, offset);
       let rect = r.getClientRects()[0];
@@ -180,7 +179,7 @@ export function createBoardView(scroller, { onEdit, onSave }) {
 
   page.addEventListener('keydown', (e) => {
     readSelection();
-    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) { e.preventDefault(); doc.indent(e.shiftKey ? -1 : 1); did(); return; }
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) { e.preventDefault(); if (!doc.collapsed) doc.indent(e.shiftKey ? -1 : 1); else if (e.shiftKey) doc.untab(); else doc.tab(); did(); return; }
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const run = {
       KeyZ: () => (e.shiftKey ? doc.redo() : doc.undo()),

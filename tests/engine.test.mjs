@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { COMMANDS, commandById } from '../app/js/commands.js';
 import { compactSettings, defaults, engineConfig, mergeSettings, validateSettings } from '../app/js/settings.js';
 import { createEngine } from '../app/js/engine.js';
-import { createBoardDoc, toPlain, BOLD, UNDERLINE } from '../app/js/board-doc.js';
+import { createBoardDoc, sizeStep, toPlain, BOLD, UNDERLINE } from '../app/js/board-doc.js';
 import { normalize, displaySegments, applyDictionary } from '../app/js/text.js';
 
 const text = (doc) => doc.lines.map((l) => l.text);
@@ -61,7 +61,7 @@ test('every command runs from each phrase: alone, at the end of speech, and afte
       const cases = [
         [p, !c.prefixed], [`פקודה ${p}`, true],
         [`הדם זורם ${p}`, !c.prefixed], [`הדם זורם פקודה ${p}`, true], [`הדם זורם פקודה ${p} אל הלב`, true],
-        [`הדם זורם ${p} אל הלב`, !c.prefixed && !edge],
+        [`הדם זורם ${p} אל הלב`, !c.prefixed && !edge], [`${p} הדם זורם`, !c.prefixed],
       ];
       for (const [said, runs] of cases) {
         const s = setup(); s.say(said);
@@ -83,7 +83,7 @@ test('real sentences from the first trial', () => {
   assert.deepEqual([t, ran], [['לא עובד טוב בכלל ועכשיו כן'], ['colorGreen']]); assert.equal(d.lines[0].fmt.at(-1), 3);
   const [t2, ran2, d2] = run('יופי מצויין תמשיך לכתוב הדגש שורה');
   assert.deepEqual([t2, ran2], [['יופי מצויין תמשיך לכתוב'], ['boldLine']]); assert.equal(d2.lines[0].fmt[0], BOLD);
-  for (const plain of ['ולמה זה לא בצבע ירוק', 'למה זה לא כותב בכתב רגיל', 'האם זה כותב בבולד עכשיו', 'צבע אדום מסמן דם עשיר בחמצן', 'זו נקודה חשובה', 'זו פקודה חשובה']) {
+  for (const plain of ['ולמה זה לא בצבע ירוק', 'למה זה לא כותב בכתב רגיל', 'האם זה כותב בבולד עכשיו', 'לדם יש צבע אדום בהיר בעורקים', 'זו נקודה חשובה', 'זו פקודה חשובה']) {
     assert.deepEqual(run(plain).slice(0, 2), [[plain], []]);
   }
 });
@@ -195,13 +195,43 @@ test('typing, erasing, indent, paste, serialize', () => {
   doc.erase('char', -1); assert.equal(doc.lines.length, 2);
   doc.erase('char', -1); assert.equal(doc.lines[1].text, 'ד');
   doc.type('א ב\n\tג', 'paste');
-  assert.equal(toPlain(doc.lines), 'אבג\n\tדא ב\n\tג');
+  assert.equal(toPlain(doc.lines), 'אבג\n\tדא ב\n\tג'); assert.equal(doc.lines[2].text, '\tג');
   doc.select({ line: 0, col: 1 }, { line: 2, col: 0 }); doc.erase('char', -1);
-  assert.deepEqual(text(doc), ['אג']);
+  assert.deepEqual(text(doc), ['א\tג']);
   doc.select({ line: 0, col: 0 }, { line: 0, col: 1 }); doc.style({ set: BOLD });
   const again = createBoardDoc(JSON.parse(JSON.stringify(doc.serialize())));
   assert.deepEqual(again.lines, doc.lines);
   assert.equal(doc.indent(-1), false);
+});
+
+test('tab jumps forward from the current word and builds columns', () => {
+  const { doc, say } = setup();
+  say('הורמון טאב בלוטה טאב השפעה שורה חדשה אינסולין טאב לבלב טאב 110 mg/dL');
+  assert.deepEqual(text(doc), ['הורמון\tבלוטה\tהשפעה', 'אינסולין\tלבלב\t110 mg/dL']);
+  assert.ok(doc.lines.every((l) => l.indent === 0));
+  say('פקודה מחק מילה', 'פקודה מחק מילה', 'גבוה'); assert.equal(text(doc)[1], 'אינסולין\tלבלב\tגבוה');
+  say('קו מתחת לשורה'); assert.equal(doc.lines[1].fmt['אינסולין'.length], 0); assert.equal(doc.lines[1].fmt[0], UNDERLINE);
+  say('טאב אחורה'); assert.equal(text(doc)[1], 'אינסולין\tלבלב גבוה');
+  say('פקודה בטל'); assert.equal(text(doc)[1], 'אינסולין\tלבלב\tגבוה');
+});
+
+test('size applies from now on, within limits, and to a line or selection', () => {
+  const { doc, say } = setup();
+  say('כותרת כתב קטן יותר הסבר', 'כתב קטן יותר פרט', 'גודל רגיל', 'סיום');
+  const step = (w) => sizeStep(doc.lines[0].fmt[doc.lines[0].text.indexOf(w)]);
+  assert.deepEqual(['כותרת', 'הסבר', 'פרט', 'סיום'].map(step), [0, -1, -2, 0]);
+  say('כתב גדול יותר', 'כתב גדול יותר', 'כתב גדול יותר', 'כתב גדול יותר'); assert.equal(sizeStep(doc.pen), 3);
+  say('צבע אדום', 'בולד'); assert.equal(sizeStep(doc.pen), 3);
+  say('כתב רגיל'); assert.equal(doc.pen, 0);
+  say('שורה גדולה יותר'); assert.deepEqual(['כותרת', 'הסבר', 'פרט'].map(step), [1, 0, -1]);
+  const again = createBoardDoc(doc.serialize()); assert.deepEqual(again.lines, doc.lines);
+});
+
+test('color at the start of a sentence, as said in class', () => {
+  const { doc, say, ran } = setup();
+  say('צבע אדום אנמיה חרמשית היא אנמיה', 'שורה חדשה צבע שחור מוטציה');
+  assert.deepEqual(text(doc), ['אנמיה חרמשית היא אנמיה', 'מוטציה']);
+  assert.deepEqual(ran, ['colorRed', 'newLine', 'colorBlack']); assert.equal(doc.lines[0].fmt[0], 1);
 });
 
 test('dictionary: whole words, longest first, punctuation kept, commands come first', () => {
@@ -210,7 +240,7 @@ test('dictionary: whole words, longest first, punctuation kept, commands come fi
   assert.equal(applyDictionary('הגלוקוז (גלוקוז) עלה', d), 'הגלוקוז (Glucose) עלה');
   assert.equal(applyDictionary('בלי שינוי', d), 'בלי שינוי');
   const { doc, say } = setup(true, { ...defaults(), dictionary: d });
-  say('טאב'); assert.equal(doc.lines[0].indent, 1); assert.equal(doc.lines[0].text, '');
+  say('טאב'); assert.equal(doc.lines[0].text, '\t');
 });
 
 test('settings: defaults valid, duplicates and closing word rejected, merge fills gaps', () => {

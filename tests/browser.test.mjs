@@ -285,15 +285,21 @@ test('keyboard: typing, dictation at the moved cursor, undo, formatting, paste, 
   await page.keyboard.press('Control+v'); assert.deepEqual(await board(), ['הדם העשיר נכנס לב']);
   await page.evaluate(() => navigator.clipboard.writeText('אחת\n\tשתיים'));
   await page.keyboard.press('Enter'); await page.keyboard.press('Control+v');
-  assert.deepEqual(await board(), ['הדם העשיר נכנס לב', 'אחת', 'שתיים']);
-  assert.ok(await page.evaluate(() => parseFloat(document.querySelectorAll('.line')[2].style.paddingInlineStart) > 0));
-  await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab');
+  assert.deepEqual(await board(), ['הדם העשיר נכנס לב', 'אחת', '\tשתיים']);
+  await page.keyboard.press('Tab'); assert.equal((await board())[2], '\tשתיים\t'); await page.keyboard.press('Shift+Tab'); assert.equal((await board())[2], '\tשתיים');
   assert.equal(await page.evaluate(() => document.activeElement.className), 'page');
   clean();
 });
 
 test('caret sits at the left end of the line, also after English and on wrapped lines', async () => {
   await start(); await say('עגבנייה');
+  await say('כתב גדול יותר', 'כתב גדול יותר', 'גדול', 'כתב רגיל', 'כתב קטן יותר', 'כתב קטן יותר', 'קטן', 'כתב רגיל');
+  const sizes = await page.$$eval('.line span', (s) => s.map((x) => parseFloat(getComputedStyle(x).fontSize)));
+  assert.ok(sizes[0] > 1.4 * 32 && sizes.at(-1) < 0.75 * 33, String(sizes));
+  const end = await page.evaluate(() => { const c = document.querySelector('.caret').getBoundingClientRect(); const s = [...document.querySelectorAll('.line span')].at(-1).getBoundingClientRect(); return [Math.abs(c.right - s.left), c.height, s.height]; });
+  assert.ok(end[0] < 6 && Math.abs(end[1] - end[2]) < 4, String(end));
+  await shot('13-sizes');
+  await say('שורה חדשה');
   for (const t of ['ההורמון ADH', 'ריכוז של 110 mg/dL', 'יוני Na+', 'הכליות מסננות את הדם '.repeat(9) + 'GFR']) {
     await say(t);
     const gap = await page.evaluate(() => {
@@ -310,6 +316,27 @@ test('caret sits at the left end of the line, also after English and on wrapped 
   clean();
 });
 
+test('tab columns line up on screen, caret follows, Word copy keeps tabs', async () => {
+  await start(); await say('עגבנייה', 'הורמון טאב בלוטה טאב ריכוז שורה חדשה', 'אינסולין טאב לבלב טאב 110 mg/dL שורה חדשה', 'ADH טאב היפופיזה');
+  const right = (line, word) => page.evaluate(([line, word]) => {
+    const w = document.createTreeWalker(document.querySelectorAll('.line')[line], NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) { const i = w.currentNode.data.indexOf(word); if (i > -1) { const r = document.createRange(); r.setStart(w.currentNode, i); r.setEnd(w.currentNode, i + word.length); return r.getBoundingClientRect().right; } }
+    return null;
+  }, [line, word]);
+  const near = (a, b) => assert.ok(a !== null && Math.abs(a - b) < 3, `${a} ${b}`);
+  const second = await right(0, 'בלוטה'); near(await right(1, 'לבלב'), second); near(await right(2, 'היפופיזה'), second);
+  near(await right(1, '110 mg/dL'), await right(0, 'ריכוז')); assert.ok(second < await right(0, 'הורמון'));
+  const caret = () => page.evaluate(() => document.querySelector('.caret').getBoundingClientRect().right);
+  const was = await caret(); await say('טאב'); near(await caret(), await right(0, 'ריכוז')); assert.ok(await caret() < was);
+  await shot('12-columns');
+  await page.click('.actions [data-panel=lessons]'); await page.click('#copyBoard');
+  assert.match(await page.textContent('#modeHint'), /הועתק/);
+  const plain = await page.evaluate(() => navigator.clipboard.readText()); assert.match(plain, /הורמון\tבלוטה\tריכוז/);
+  await page.evaluate(() => { window.print = () => {}; }); await page.click('#printBoard');
+  await page.pdf({ preferCSSPageSize: true, path: SHOTS ? `${SHOTS}/columns.pdf` : undefined });
+  clean();
+});
+
 test('toolbox: buttons and voice format the board; font and size are remembered', async () => {
   await start(); await say('עגבנייה', 'בולד', 'מאזן המים', 'כתב רגיל', 'שורה חדשה', 'טאב', 'ההורמון', 'פתח סוגריים', 'צבע אדום', 'ADH', 'כתב רגיל', 'סגור סוגריים', 'שים חץ', 'ספיגת מים', 'קו מתחת למילה');
   await page.click('.actions [data-panel=tools]');
@@ -318,10 +345,10 @@ test('toolbox: buttons and voice format the board; font and size are remembered'
   assert.equal(await page.textContent('.c-blue'), 'ADH');
   assert.equal(await page.textContent('.u'), 'מים');
   assert.equal(await page.textContent('.b'), 'מאזן המים');
-  assert.equal((await board())[1], 'ההורמון (ADH) ← ספיגת מים');
+  assert.equal((await board())[1], '\tההורמון (ADH) ← ספיגת מים');
   const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.page')).fontSize));
   const first = await size(); assert.ok(first > 30 && first < 36, String(first));
-  await say('כתב גדול יותר', 'פונט דוד'); assert.ok(await size() > first);
+  await say('כתב גדול יותר'); assert.equal(await size(), first); await say('גודל רגיל', 'כל הלוח גדול יותר', 'פונט דוד'); assert.ok(await size() > first);
   await shot('6-tools');
   await page.waitForTimeout(1300); await page.reload();
   assert.ok(await size() > first);
