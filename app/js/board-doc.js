@@ -1,7 +1,7 @@
 // תוכן לוח אחד: שורות לוגיות, עיצוב לכל תו, הזחה, סמן, "עט" ובטל/החזר. בלי תלות במסך.
 // שורות אינן משתנות במקומן: כל עריכה יוצרת שורה חדשה, ולכן צילום מצב לביטול הוא זול.
 
-import { scripts } from './text.js';
+import { numberAtEnd, numberAtStart, scripts } from './text.js';
 
 export const COLOR = 7;   // שלוש הסיביות הראשונות: 0 שחור, 1 אדום, 2 כחול, 3 ירוק
 export const BOLD = 8;
@@ -60,6 +60,8 @@ const patchFmt = (f, { set = 0, clear = 0, size = 0, setSize = null }) => {
   return size ? withStep(g, sizeStep(g) + size) : g;
 };
 export const MAX_STEP = 3;
+const NUMBER_WAIT = 8000;
+const TIGHT = /[A-Za-z0-9)\]]$/; // CO ואחריו 2: בלי רווח ביניהם
 const isSpace = (c) => /\s/.test(c);
 
 export function lineRuns(line) {
@@ -94,6 +96,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
   let lastTag = null;
   let lastAt = 0;
   let numbering = false;
+  let awaiting = null; // "מספר למעלה" נאמר לפני המספר עצמו
 
   const endPos = () => ({ line: lines.length - 1, col: lines.at(-1).text.length });
   const setCursor = (p) => { sel = { anchor: { ...p }, focus: { ...p } }; };
@@ -112,6 +115,7 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
     const result = fn();
     if (lines !== before.lines && lines.some((l) => fixRow(l) !== l)) lines = lines.map(fixRow);
     if (lines === before.lines && pen === before.pen) return result;
+    awaiting = null;
     const now = Date.now();
     if (!(tag && tag === lastTag && now - lastAt < 1500 && undo.length)) {
       undo.push(before);
@@ -284,10 +288,13 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
         const line = lines[at.line];
         const before = line.text.slice(0, at.col);
         const after = line.text.slice(at.col);
-        const lead = before && !/[\s([{]$/.test(before) && !/^[.,:;?!)\]}]/.test(text) ? ' ' : '';
+        const number = awaiting && Date.now() - awaiting.at < NUMBER_WAIT ? numberAtStart(text) : null;
+        const lead = before && !(number && TIGHT.test(before)) && !/[\s([{]$/.test(before) && !/^[.,:;?!)\]}]/.test(text) ? ' ' : '';
         const tail = after && !/^[\s.,:;?!)\]}]/.test(after) && !/[([{]$/.test(text) ? ' ' : '';
-        const { text: shownText, marks } = scripts(text);
-        const body = make(shownText, marks.map((m) => (pen & SCRIPT ? pen : pen | [0, SUP, SUB][m])));
+        const { text: rest, marks } = scripts(number ? text.slice(number.length) : text);
+        const shownText = (number?.value ?? '') + rest;
+        const body = join(styled(number?.value ?? '', number ? patchFmt(pen, awaiting.patch) : 0),
+          make(rest, marks.map((m) => (pen & SCRIPT ? pen : pen | [0, SUP, SUB][m]))));
         const leadFmt = lead ? (line.fmt[at.col - 1] & pen & ~(SIZE | FONT)) | (pen & (SIZE | FONT)) : 0;
         splice(at, at, [join(styled(lead, leadFmt), body)]);
         if (tail) {
@@ -681,16 +688,28 @@ export function createBoardDoc(saved, { onChange = () => {}, font = null } = {})
       });
     },
 
-    // הספרות והסימנים שבסוף המילה האחרונה: CO2, Na+
+    // המספר שבסוף המילה האחרונה: CO2, Na+, או "CO שתיים". אם עוד לא נאמר מספר, הוא הדבר הבא שייאמר.
     styleTail(patch) {
-      return edit(() => {
+      const done = edit(() => {
         const w = wordAtCursor();
-        const m = w && lines[w.line].text.slice(w.start, w.end).match(/[\d+-]+(?=[.,:;?!)]*$)/);
-        if (!m) return false;
-        const from = w.start + m.index;
-        replaceLine(w.line, { ...lines[w.line], fmt: lines[w.line].fmt.map((f, c) => (c >= from && c < from + m[0].length ? patchFmt(f, patch) : f)) });
+        if (!w) return false;
+        const { text, fmt } = lines[w.line];
+        const first = text.lastIndexOf('\t', w.start) + 1;
+        const body = text.slice(first, w.end).replace(/[.,:;?!)]+$/, '');
+        const alone = numberAtEnd(body);
+        const size = alone?.length ?? body.match(/[\d+-]+$/)?.[0].length ?? 0;
+        const end = first + body.length;
+        const from = end - size;
+        if (!size || fmt.slice(from, end).every((f) => patchFmt(f, patch) === f)) return false;
+        const value = alone?.value ?? text.slice(from, end);
+        const start = alone && TIGHT.test(text.slice(first, from - alone.gap)) ? from - alone.gap : from;
+        const { col } = sel.focus;
+        splice({ line: w.line, col: start }, { line: w.line, col: end }, [styled(value, patchFmt(fmt[from], patch))]);
+        if (col > end) setCursor({ line: w.line, col: col + value.length - (end - start) });
         return true;
       });
+      if (!done) awaiting = { patch, at: Date.now() };
+      return done;
     },
 
     styleScope(scope, patch) {

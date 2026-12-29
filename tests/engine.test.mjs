@@ -339,6 +339,30 @@ test('formulas get small digits by themselves, other terms do not', () => {
   assert.equal(f[t.indexOf('2')], SUB); assert.equal(f[t.indexOf('VEGF2') + 4], SUB); assert.equal(f.at(-3), SUP); assert.equal(f.at(-1), 0);
 });
 
+test('number up or down: words become digits, before or after the command', () => {
+  const run = (...said) => { const s = setup(); s.say(...said); const l = s.doc.lines[0]; return [l.text, [...l.text].filter((c, i) => l.fmt[i] & SUP).join(''), [...l.text].filter((c, i) => l.fmt[i] & SUB).join('')]; };
+  assert.deepEqual(run('עכשיו ארבע', 'מספר למעלה'), ['עכשיו 4', '4', '']);
+  assert.deepEqual(run('עכשיו בוא נכתוב מספר למעלה ארבע'), ['עכשיו בוא נכתוב 4', '4', '']);
+  assert.deepEqual(run('סי', 'מספר למטה', 'שתיים', 'ועוד'), ['סי 2 ועוד', '', '2']);
+  assert.deepEqual(run('ריכוז XO שתיים', 'מספר למטה', 'בדם'), ['ריכוז XO2 בדם', '', '2']);
+  assert.deepEqual(run('XO מספר למטה שתיים בדם'), ['XO2 בדם', '', '2']);
+  assert.deepEqual(run('עכשיו', 'מספר למעלה', 'ארבע', 'מספר למעלה', 'שש'), ['עכשיו 46', '46', '']);
+  assert.deepEqual(run('10 שש מספר למעלה'), ['106', '6', '']);
+  assert.deepEqual(run('X שתיים פלוס', 'מספר למעלה'), ['X2+', '2+', '']);
+  assert.deepEqual(run('VEGF2,', 'מספר למטה'), ['VEGF2,', '', '2']);
+  assert.deepEqual(run('שלום', 'מספר למטה', 'ארבעים תאים'), ['שלום ארבעים תאים', '', '']);
+  assert.deepEqual(run('שלום', 'מספר למטה', 'תאים', 'ארבע'), ['שלום תאים ארבע', '', '']);
+  const s = setup(); s.say('XO שתיים', 'מספר למטה', 'פקודה בטל'); assert.equal(text(s.doc)[0], 'XO שתיים');
+  s.clock.t += 9000; s.say('שורה חדשה', 'טבלה שתי עמודות א התא הבא X שלוש מספר למטה'); assert.equal(s.doc.lines.find((l) => l.box).text, 'א\tX3');
+});
+
+test('what Chrome heard instead of the command works in a table', () => {
+  const s = setup(); s.say('טבלה שתי עמודות', 'הוסף המודע'); assert.equal(s.doc.lines[0].n, 3); s.say('אוסף עמודה'); assert.equal(s.doc.lines[0].n, 4);
+  const rows = s.doc.lines.filter((l) => l.box).length; s.say('אוסף שורה'); assert.equal(s.doc.lines.filter((l) => l.box).length, rows + 1);
+  assert.deepEqual(validateSettings(defaults()), []);
+  assert.ok(!JSON.stringify(defaults()).includes('המודע'));
+});
+
 test('quick fix: replaces with its format, dictionary updated once', () => {
   const s = setup(); s.say('בולד', 'הנפרון,', 'כתב רגיל');
   assert.ok(s.doc.selectWord()); assert.equal(s.doc.selectedText, 'הנפרון'); s.doc.replaceSelection('Nephron');

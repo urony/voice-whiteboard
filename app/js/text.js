@@ -70,6 +70,23 @@ export function scripts(text) {
   return { text: out, marks };
 }
 
+// Chrome כותב "ארבע" ולא 4. בפקודות "מספר למעלה" ו"מספר למטה" המילה הופכת לספרה.
+const NUMBER_WORDS = {
+  אפס: '0', אחת: '1', אחד: '1', שתיים: '2', שתים: '2', שניים: '2', שלוש: '3', שלושה: '3', ארבע: '4', ארבעה: '4',
+  חמש: '5', חמישה: '5', שש: '6', שישה: '6', שבע: '7', שבעה: '7', שמונה: '8', תשע: '9', תשעה: '9', עשר: '10', עשרה: '10',
+  פלוס: '+', מינוס: '-',
+};
+const DIGIT = `(?:\\d+|${Object.keys(NUMBER_WORDS).filter((w) => /\d/.test(NUMBER_WORDS[w])).join('|')})`;
+const SIGN = '(?:[+-]+|פלוס|מינוס)';
+const NUMBER = `(?:${DIGIT}(?:\\s*${SIGN})?|${SIGN})`;
+const HEAD = new RegExp(`^${NUMBER}(?=[\\s.,:;?!)]|$)`);
+const TAIL = new RegExp(`(^|\\s+)(${NUMBER})$`);
+const toDigits = (t) => t.match(/\d+|[+-]+|[א-ת]+/g).map((w) => NUMBER_WORDS[w] ?? w).join('');
+
+// מספר שעומד לבדו בתחילת הטקסט או בסופו: הערך, וכמה תווים הוא תופס
+export const numberAtStart = (text) => { const m = text.match(HEAD); return m && { value: toDigits(m[0]), length: m[0].length }; };
+export const numberAtEnd = (text) => { const m = text.match(TAIL); return m && { value: toDigits(m[2]), length: m[2].length, gap: m[1].length }; };
+
 // מילון ההחלפות: ביטוי שלם בלבד, הארוך ביותר קודם, והפיסוק שמסביב נשמר.
 export function applyDictionary(text, dictionary) {
   const rules = dictionary

@@ -423,6 +423,7 @@ test('tables and diagrams: grid, caret in every cell, typing, copy, PDF', async 
   assert.equal(await page.$$eval('.box-f .cell', (c) => c.length), 3); assert.equal(await page.$$eval('.box-v .cell', (c) => c.length), 3);
   await say('שורה חדשה', 'ריכוז CO2 ו Na+ בדם'); assert.equal(await page.textContent('.sub'), '2'); assert.equal(await page.textContent('.sup'), '+');
   await shot('16-tables');
+  await say('הוסף המודע'); assert.match((await board()).at(-1), /הוסף המודע$/); // מחוץ לטבלה זה סתם טקסט
   await page.click('.actions [data-panel=lessons]'); await page.click('#copyBoard');
   const html = await page.evaluate(async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text());
   assert.equal(html.match(/<table/g).length, 3); assert.match(html, /<sub>2<\/sub>/);

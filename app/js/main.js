@@ -131,7 +131,7 @@ const operations = {
   },
   styleScope: (scope, patch) => { doc().styleScope(scope, patch); },
   symbol(s) { if (!(s === '←' && 'fv'.includes(doc().box || '-') && doc().nextCell())) doc().insertText(s); }, // בתרשים חץ פותח שלב
-  styleTail: (patch) => (doc().styleTail(patch) ? {} : { failed: 'אין מספר בסוף המילה האחרונה' }),
+  styleTail: (patch) => (doc().styleTail(patch) ? {} : { failed: 'עכשיו אומרים את המספר' }),
   startTable: (n) => { doc().startTable(n); },
   startFlow: (kind) => { doc().startFlow(kind); },
   nextCell: () => (doc().nextCell() ? {} : OUTSIDE),

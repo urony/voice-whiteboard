@@ -83,8 +83,10 @@ export function validateSettings(s) {
 
 export function engineConfig(s) {
   const pick = (prefixed) => Object.fromEntries(
-    Object.entries(s.phrases).filter(([id]) => Boolean(commandById[id].prefixed) === prefixed));
+    Object.entries(s.phrases).filter(([id]) => Boolean(commandById[id].prefixed) === prefixed)
+      .map(([id, phrases]) => [id, [...phrases, ...(commandById[id].heard ?? [])]]));
   const edge = (id, phrase) => {
+    if (commandById[id].heard?.includes(phrase)) return true;
     const e = commandById[id].edge;
     return Array.isArray(e) ? e.includes(phrase) : Boolean(e);
   };
