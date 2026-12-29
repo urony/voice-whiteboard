@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { COMMANDS, commandById } from '../app/js/commands.js';
 import { compactSettings, defaults, engineConfig, mergeSettings, validateSettings } from '../app/js/settings.js';
 import { createEngine } from '../app/js/engine.js';
-import { createBoardDoc, sizeStep, toPlain, BOLD, UNDERLINE } from '../app/js/board-doc.js';
+import { createBoardDoc, fontCode, sizeStep, toPlain, BOLD, UNDERLINE } from '../app/js/board-doc.js';
 import { normalize, displaySegments, applyDictionary } from '../app/js/text.js';
 
 const text = (doc) => doc.lines.map((l) => l.text);
@@ -225,6 +225,16 @@ test('size applies from now on, within limits, and to a line or selection', () =
   say('כתב רגיל'); assert.equal(doc.pen, 0);
   say('שורה גדולה יותר'); assert.deepEqual(['כותרת', 'הסבר', 'פרט'].map(step), [1, 0, -1]);
   const again = createBoardDoc(doc.serialize()); assert.deepEqual(again.lines, doc.lines);
+});
+
+test('font applies from now on, survives regular text, reopening and erasing', () => {
+  const { doc, say } = setup();
+  say('רגיל פונט דוד הגדרה', 'בולד', 'מודגש כתב רגיל', 'המשך', 'פונט אריאל', 'דוגמה', 'פונט רוביק', 'סוף');
+  const font = (w) => fontCode(doc.lines[0].fmt[doc.lines[0].text.indexOf(w)]);
+  assert.equal(doc.lines[0].text, 'רגיל הגדרה מודגש המשך דוגמה סוף');
+  assert.deepEqual(['רגיל', 'הגדרה', 'מודגש', 'המשך', 'דוגמה', 'סוף'].map(font), [0, 2, 2, 2, 3, 1]);
+  const again = createBoardDoc(doc.serialize()); assert.deepEqual(again.lines, doc.lines); assert.equal(fontCode(again.pen), 1);
+  say('פקודה בטל', 'פקודה בטל'); assert.equal(fontCode(doc.pen), 3);
 });
 
 test('color at the start of a sentence, as said in class', () => {

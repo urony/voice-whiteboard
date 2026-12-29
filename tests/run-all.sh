@@ -4,7 +4,7 @@ cd "$(dirname "$0")" || exit 1
 out=$(mktemp -d); pids=
 node --test engine.test.mjs > "$out/0" 2>&1 & pids="$pids $!"
 i=1
-for p in "full flow|privacy|routine|toolbox" "network fault" "live strip|log is copied|tab columns" "settings:|caret|boards by|keyboard" "retries stop|offline|blocked" "service that|power off|log:|export" "saving|another|server gone"; do
+for p in "full flow|privacy|routine|toolbox" "network fault" "live strip|log is copied|tab columns" "fonts change" "settings:|caret|boards by|keyboard" "retries stop|offline|blocked" "service that|power off|log:|export" "saving|another|server gone"; do
   node --test --test-name-pattern="$p" browser.test.mjs > "$out/$i" 2>&1 & pids="$pids $!"; i=$((i+1))
 done
 rc=0; for p in $pids; do wait "$p" || rc=1; done

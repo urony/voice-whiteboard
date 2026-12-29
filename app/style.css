@@ -72,6 +72,9 @@ button.primary:hover, button[aria-expanded="true"]:hover { background: #343c4a; 
 .line bdi, .interim bdi { white-space: nowrap; }
 .b { font-weight: 700; }
 .u { text-decoration: underline; text-underline-offset: .16em; text-decoration-thickness: .07em; }
+.f-rubik { font-family: Rubik, Arial, sans-serif; }
+.f-david { font-family: "David Libre", David, Arial, sans-serif; }
+.f-arial { font-family: Arial, sans-serif; }
 .size1 { font-size: 1.25em; }
 .size2 { font-size: 1.55em; }
 .size3 { font-size: 1.95em; }

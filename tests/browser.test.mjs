@@ -348,12 +348,31 @@ test('toolbox: buttons and voice format the board; font and size are remembered'
   assert.equal((await board())[1], '\tההורמון (ADH) ← ספיגת מים');
   const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.page')).fontSize));
   const first = await size(); assert.ok(first > 30 && first < 36, String(first));
-  await say('כתב גדול יותר'); assert.equal(await size(), first); await say('גודל רגיל', 'כל הלוח גדול יותר', 'פונט דוד'); assert.ok(await size() > first);
+  await say('כתב גדול יותר'); assert.equal(await size(), first); await say('גודל רגיל', 'כל הלוח גדול יותר'); assert.ok(await size() > first);
   await shot('6-tools');
+  await page.click('.actions [data-panel=settings]'); await page.selectOption('#font', 'david');
   await page.waitForTimeout(1300); await page.reload();
   assert.ok(await size() > first);
   assert.match(await page.evaluate(() => getComputedStyle(document.querySelector('.page')).fontFamily), /David/);
   assert.equal((await board()).length, 2);
+  clean();
+});
+
+test('fonts change only from now on: screen, new board, reload, copy, PDF', async () => {
+  await start(); await say('עגבנייה', 'בפונט הרגיל פונט דוד מכאן דוד', 'פונט אריאל', 'וכאן אריאל');
+  const fonts = () => page.$$eval('.line span', (s) => s.map((x) => [x.textContent.trim(), getComputedStyle(x).fontFamily.split(',')[0].replaceAll('"', '')]));
+  const base = await page.evaluate(() => getComputedStyle(document.querySelector('.page')).fontFamily); assert.match(base, /^Rubik/);
+  assert.deepEqual(await fonts(), [['מכאן דוד', 'David Libre'], ['וכאן אריאל', 'Arial']]);
+  assert.ok(await page.evaluate(() => document.fonts.check('30px "David Libre"')));
+  await shot('14-fonts');
+  await page.click('.actions [data-panel=lessons]'); await page.click('#copyBoard');
+  const html = await page.evaluate(async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text());
+  assert.match(html, /font-family:\s*David/);
+  await say('פקודה לוח חדש', 'לוח שני'); assert.deepEqual(await fonts(), [['לוח שני', 'Arial']]);
+  await page.waitForTimeout(1300); await page.reload();
+  assert.deepEqual(await fonts(), [['לוח שני', 'Arial']]);
+  await page.evaluate(() => { window.print = () => {}; }); await page.click('.actions [data-panel=lessons]'); await page.click('#printLesson, #printBoard');
+  await page.pdf({ preferCSSPageSize: true, path: SHOTS ? `${SHOTS}/fonts.pdf` : undefined });
   clean();
 });
 

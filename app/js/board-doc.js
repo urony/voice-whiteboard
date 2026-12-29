@@ -10,6 +10,8 @@ const withStep = (f, step) => {
   const n = Math.max(-3, Math.min(3, step));
   return (f & ~SIZE) | ((n < 0 ? 3 - n : n) << 5);
 };
+export const FONT = 768;  // שתי סיביות: 0 הפונט של הלוח, 1 רוביק, 2 דוד, 3 אריאל
+export const fontCode = (f) => (f & FONT) >> 8;
 const MAX_INDENT = 8;
 const HISTORY = 200;
 
@@ -41,10 +43,10 @@ export function parseLines(saved) {
     r.reduce((l, [text, f]) => join(l, styled(String(text), f | 0)), make('', [], i | 0)));
 }
 
-export function createBoardDoc(saved, { onChange = () => {} } = {}) {
+export function createBoardDoc(saved, { onChange = () => {}, font = null } = {}) {
   let lines = parseLines(saved);
   let sel = null;
-  let pen = 0;
+  let pen = font ?? ((lines.at(-1).fmt.at(-1) ?? 0) & FONT); // הפונט ממשיך גם אחרי פתיחה מחדש
   let undo = [];
   let redo = [];
   let lastTag = null;
@@ -138,7 +140,7 @@ export function createBoardDoc(saved, { onChange = () => {} } = {}) {
         const after = line.text.slice(at.col);
         const lead = before && !/[\s([{]$/.test(before) && !/^[.,:;?!)\]}]/.test(text) ? ' ' : '';
         const tail = after && !/^[\s.,:;?!)\]}]/.test(after) && !/[([{]$/.test(text) ? ' ' : '';
-        const leadFmt = lead ? (line.fmt[at.col - 1] & pen & ~SIZE) | (pen & SIZE) : 0;
+        const leadFmt = lead ? (line.fmt[at.col - 1] & pen & ~(SIZE | FONT)) | (pen & (SIZE | FONT)) : 0;
         splice(at, at, [join(styled(lead, leadFmt), styled(text, pen))]);
         if (tail) {
           const c = { ...sel.focus };

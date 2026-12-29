@@ -1,5 +1,5 @@
 import { commandById, commandName } from './commands.js';
-import { createBoardDoc, parseLines } from './board-doc.js';
+import { FONT, createBoardDoc, parseLines } from './board-doc.js';
 import { createBoardView } from './board-view.js';
 import { createEngine } from './engine.js';
 import { createRecognizer } from './recognizer.js';
@@ -87,7 +87,7 @@ function addBoard() {
     if (index === docs.length - 1) return { failed: 'הלוח הזה עדיין ריק' };
     index = docs.length - 1;
   } else {
-    docs.push(createBoardDoc(null, { onChange: touch }));
+    docs.push(createBoardDoc(null, { onChange: touch, font: doc().pen & FONT })); // הפונט ממשיך ללוח החדש
     index = docs.length - 1;
     touch();
   }
@@ -133,7 +133,6 @@ const operations = {
     change({ ...settings, size });
     return {};
   },
-  font: (font) => { change({ ...settings, font }); },
   undo: () => (doc().undo() ? {} : { failed: 'אין מה לבטל' }),
   redo: () => (doc().redo() ? {} : { failed: 'אין מה להחזיר' }),
   deleteWord: () => ({ removed: doc().deleteWord() }),

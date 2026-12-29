@@ -1,7 +1,7 @@
 // ארגז הפקודות. phrases הם ביטויי ברירת המחדל. את כולם אפשר לשנות במסך ההגדרות.
 // prefixed: מוחקת או מחליפה תצוגה, ולכן נאמרת רק אחרי "פקודה".
 // edge: גם צירוף טבעי במשפט, ולכן בלי "פקודה" היא פועלת רק בתחילת קטע הדיבור או בסופו. true לכל הפקודה, או רשימת ביטויים.
-import { BOLD, COLOR, SIZE, UNDERLINE } from './board-doc.js';
+import { BOLD, COLOR, FONT, SIZE, UNDERLINE } from './board-doc.js';
 
 const COLORS = [['Red', 'אדום', 1], ['Blue', 'כחול', 2], ['Green', 'ירוק', 3], ['Black', 'שחור', 0]];
 const color = (n) => ({ clear: COLOR, set: n });
@@ -21,6 +21,9 @@ export const COMMANDS = [
   { id: 'bigger', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['כתב גדול יותר'], op: ['style', { size: 1 }] },
   { id: 'smaller', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['כתב קטן יותר'], op: ['style', { size: -1 }] },
   { id: 'sizeNormal', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['גודל רגיל'], op: ['style', { clear: SIZE }] },
+  { id: 'fontRubik', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['פונט רוביק'], op: ['style', { clear: FONT, set: 1 << 8 }] },
+  { id: 'fontDavid', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['פונט דוד', 'פונט דויד'], op: ['style', { clear: FONT, set: 2 << 8 }] },
+  { id: 'fontArial', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['פונט אריאל'], op: ['style', { clear: FONT, set: 3 << 8 }] },
 
   { id: 'boldWord', group: 'עיצוב של המילה האחרונה', phrases: ['הדגש מילה'], op: ['styleScope', 'word', { set: BOLD }] },
   { id: 'underlineWord', group: 'עיצוב של המילה האחרונה', phrases: ['קו מתחת למילה'], op: ['styleScope', 'word', { set: UNDERLINE }] },
@@ -36,9 +39,6 @@ export const COMMANDS = [
 
   { id: 'boardBigger', group: 'כל הלוח', phrases: ['כל הלוח גדול יותר'], op: ['size', 1] },
   { id: 'boardSmaller', group: 'כל הלוח', phrases: ['כל הלוח קטן יותר'], op: ['size', -1] },
-  { id: 'fontRubik', group: 'כל הלוח', phrases: ['פונט רוביק'], op: ['font', 'rubik'] },
-  { id: 'fontDavid', group: 'כל הלוח', phrases: ['פונט דוד', 'פונט דויד'], op: ['font', 'david'] },
-  { id: 'fontArial', group: 'כל הלוח', phrases: ['פונט אריאל'], op: ['font', 'arial'] },
 
   ...[['period', ['נקודה', 'שים נקודה'], '.', ['נקודה']], ['comma', ['פסיק', 'שים פסיק'], ','],
     ['colon', ['נקודתיים', 'שים נקודתיים'], ':'], ['question', ['סימן שאלה', 'שים סימן שאלה'], '?', ['סימן שאלה']],

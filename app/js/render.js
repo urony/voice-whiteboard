@@ -1,13 +1,15 @@
 // הפיכת שורות לתצוגה: משותף ללוח, להדפסה ולהעתקה.
-import { BOLD, COLOR, UNDERLINE, lineRuns, sizeStep, toPlain } from './board-doc.js';
+import { BOLD, COLOR, UNDERLINE, fontCode, lineRuns, sizeStep, toPlain } from './board-doc.js';
 import { displaySegments } from './text.js';
 
 const COLORS = ['black', 'red', 'blue', 'green'];
 const POINTS = { '-3': 8, '-2': 9.5, '-1': 11.5, 0: 14, 1: 17.5, 2: 22, 3: 27 }; // בהעתקה ל-Word
+const FONT_CLASS = ['', 'f-rubik', 'f-david', 'f-arial'];
+const FONT_NAME = ['', 'Rubik', 'David', 'Arial']; // בהעתקה ל-Word
 const HEX = ['#14181f', '#c4161c', '#1747c4', '#0b6b3f'];
 
 export const fmtClass = (f) =>
-  [f & COLOR && `c-${COLORS[f & COLOR] ?? 'black'}`, f & BOLD && 'b', f & UNDERLINE && 'u', sizeStep(f) && `size${sizeStep(f)}`].filter(Boolean).join(' ');
+  [f & COLOR && `c-${COLORS[f & COLOR] ?? 'black'}`, f & BOLD && 'b', f & UNDERLINE && 'u', sizeStep(f) && `size${sizeStep(f)}`, FONT_CLASS[fontCode(f)]].filter(Boolean).join(' ');
 
 export function appendText(parent, text, fmt = null) {
   let at = 0;
@@ -42,7 +44,7 @@ export function renderLine(line) {
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export const toHtml = (lines) => `<div dir="rtl" style="text-align:right">${lines.map((l) =>
   `<p dir="rtl" style="margin:0;font-size:14pt${l.indent ? `;margin-right:${l.indent * 1.2}cm` : ''}">${lineRuns(l).map(([t, f]) => {
-    const style = [f & COLOR && `color:${HEX[f & COLOR]}`, f & BOLD && 'font-weight:bold', f & UNDERLINE && 'text-decoration:underline', sizeStep(f) && `font-size:${POINTS[sizeStep(f)]}pt`].filter(Boolean).join(';');
+    const style = [f & COLOR && `color:${HEX[f & COLOR]}`, f & BOLD && 'font-weight:bold', f & UNDERLINE && 'text-decoration:underline', sizeStep(f) && `font-size:${POINTS[sizeStep(f)]}pt`, fontCode(f) && `font-family:${FONT_NAME[fontCode(f)]}`].filter(Boolean).join(';');
     // Word מזהה טאב בהדבקה רק עם הסימון הזה
     const html = esc(t).replace(/\t/g, '<span style="mso-tab-count:1">&#9;</span>');
     return style ? `<span style="${style}">${html}</span>` : html;
