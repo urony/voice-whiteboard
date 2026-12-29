@@ -364,6 +364,8 @@ test('fonts change only from now on: screen, new board, reload, copy, PDF', asyn
   const base = await page.evaluate(() => getComputedStyle(document.querySelector('.page')).fontFamily); assert.match(base, /^Rubik/);
   assert.deepEqual(await fonts(), [['מכאן דוד', 'David Libre'], ['וכאן אריאל', 'Arial']]);
   assert.ok(await page.evaluate(() => document.fonts.check('30px "David Libre"')));
+  const gap = () => page.evaluate(() => { const s = [...document.querySelectorAll('.line span')].at(-1).getBoundingClientRect(); return Math.abs(document.querySelector('.caret').getBoundingClientRect().right - s.left); });
+  assert.ok(await gap() < 4, String(await gap()));
   await shot('14-fonts');
   await page.click('.actions [data-panel=lessons]'); await page.click('#copyBoard');
   const html = await page.evaluate(async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text());

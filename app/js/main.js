@@ -538,7 +538,9 @@ async function syncNow() {
 const resume = store.lesson(sessionStorage.getItem('kol-current'));
 openLesson(resume && !resume.deleted ? resume : newLesson());
 applySettings();
-document.fonts.ready.then(() => view.render({ scroll: false }));
+// הפונטים נטענים מראש, וכשפונט מסיים להיטען הסמן ממוקם מחדש
+document.fonts.addEventListener('loadingdone', () => view.render({ scroll: false }));
+for (const name of ['Rubik', '"David Libre"']) for (const weight of [400, 700]) document.fonts.load(`${weight} 20px ${name}`, 'אבג').catch(() => {});
 syncNow().then(() => {
   // רענון באמצע שיעור ממשיך מיד. פתיחה רגילה שואלת איזה שיעור.
   if (!stored && docs.every((d) => d.isEmpty) && engine.state === 'off' && !on && living().length) $('start').hidden = false;
