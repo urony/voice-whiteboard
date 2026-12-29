@@ -344,11 +344,24 @@ function handleFinal({ text, confidence, alternatives }) {
 
 /* ---------- הפעלה וכיבוי ---------- */
 
+/* גרסה חדשה של הלוח: נטענת לבד כשההאזנה כבויה, ובזמן האזנה רק מודיעים */
+const readVersion = () => fetch('/version', { cache: 'no-store' }).then((r) => (r.ok ? r.text() : ''), () => '');
+let loadedVersion = '';
+readVersion().then((v) => { loadedVersion = v; });
+async function checkVersion() {
+  const now = await readVersion();
+  if (!loadedVersion || !now || now === loadedVersion) return;
+  if (on) { flash('יש גרסה חדשה של הלוח. לטעינה: F5', 8000); return; }
+  if (saveTimer) persist();
+  if (await store.flush() && !on) location.reload();
+}
+
 function powerOn() {
   on = true;
   faultInfo = null;
   sounds.unlock();
-  log.add('power-on', { state: 'off' });
+  log.add('power-on', { state: 'off', detail: `גרסה ${loadedVersion || 'לא ידועה'}` });
+  checkVersion();
   recognizer.start();
   keepAwake();
   renderState();
@@ -439,7 +452,7 @@ document.addEventListener('visibilitychange', () => {
   const visible = document.visibilityState === 'visible';
   if (on) log.add('visibility', { state: engine.state, detail: visible ? 'חזרה לתצוגה' : 'הוסתרה' });
   keepAwake();
-  if (visible) syncNow();
+  if (visible) { syncNow(); checkVersion(); }
 });
 addEventListener('offline', () => recognizer.fail('network'));
 addEventListener('online', () => recognizer.kick());

@@ -363,6 +363,16 @@ test('what Chrome heard instead of the command works in a table', () => {
   assert.ok(!JSON.stringify(defaults()).includes('המודע'));
 });
 
+test('third trial, replayed as Chrome heard it: moving between cells and sizes by number', () => {
+  const s = setup();
+  s.say('טבלה שלוש עמודות', 'עמודה ראשונה', 'אתה בא עמודה שניה', 'התאווה', 'עמודה שלישית שורה הבאה אינסולין התאבה לבלב עבור תא סוכר');
+  assert.deepEqual(text(s.doc).slice(0, 2), ['עמודה ראשונה\tעמודה שניה\tעמודה שלישית', 'אינסולין\tלבלב\tסוכר']);
+  s.say('חזור תא', 'חזור תא', 'וגלוקגון'); assert.equal(s.doc.lines[1].text, 'אינסולין וגלוקגון\tלבלב\tסוכר');
+  s.say('סופ טבלה', 'גודל שש גדול', 'גודל ארבע', 'רגיל', 'מספר למטה שלוש');
+  const l = s.doc.lines.at(-1); assert.equal(l.text, 'גדול רגיל 3'); assert.equal(sizeStep(l.fmt[0]), 2); assert.equal(sizeStep(l.fmt[6]), 0); assert.ok(l.fmt.at(-1) & SUB);
+  s.say('שורה חדשה', 'הלב הוא בגודל שש סנטימטר ויש גודל שלוש נוסף'); assert.equal(s.doc.lines.at(-1).text, 'הלב הוא בגודל שש סנטימטר ויש גודל שלוש נוסף');
+});
+
 test('quick fix: replaces with its format, dictionary updated once', () => {
   const s = setup(); s.say('בולד', 'הנפרון,', 'כתב רגיל');
   assert.ok(s.doc.selectWord()); assert.equal(s.doc.selectedText, 'הנפרון'); s.doc.replaceSelection('Nephron');

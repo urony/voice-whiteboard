@@ -2,6 +2,7 @@
 // prefixed: מוחקת או מחליפה תצוגה, ולכן נאמרת רק אחרי "פקודה".
 // edge: גם צירוף טבעי במשפט, ולכן בלי "פקודה" היא פועלת רק בתחילת קטע הדיבור או בסופו. true לכל הפקודה, או רשימת ביטויים.
 // heard: מה ש-Chrome שומע בטעות במקום הפקודה, לפי היומנים. לא מוצג בהגדרות, ופועל רק בתחילת קטע או בסופו.
+// heardAny: כמו heard, אבל בכל מקום בקטע. רק לצירופים שאינם נאמרים בשיעור.
 import { BOLD, COLOR, FONT, SIZE, SUB, SUP, UNDERLINE } from './board-doc.js';
 
 const COLORS = [['Red', 'אדום', 1], ['Blue', 'כחול', 2], ['Green', 'ירוק', 3], ['Black', 'שחור', 0]];
@@ -28,6 +29,8 @@ export const COMMANDS = [
   { id: 'bigger', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['הגדל פונט', 'כתב גדול יותר'], op: ['style', { size: 1 }] },
   { id: 'smaller', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['הקטן פונט', 'כתב קטן יותר'], op: ['style', { size: -1 }] },
   { id: 'sizeNormal', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['גודל רגיל'], op: ['style', { clear: SIZE }] },
+  ...['אחת', 'שתיים', 'שלוש', 'ארבע', 'חמש', 'שש', 'שבע'].map((he, i) => (
+    { id: `size${i + 1}`, group: NOW, phrases: [`גודל ${he}`, `גודל ${i + 1}`, `פונט גודל ${he}`, `פונט גודל ${i + 1}`], edge: true, op: ['style', { setSize: i - 3 }] })),
   { id: 'fontRubik', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['פונט רוביק'], op: ['style', { clear: FONT, set: 1 << 8 }] },
   { id: 'fontDavid', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['פונט דוד', 'פונט דויד'], op: ['style', { clear: FONT, set: 2 << 8 }] },
   { id: 'fontArial', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['פונט אריאל'], op: ['style', { clear: FONT, set: 3 << 8 }] },
@@ -38,7 +41,7 @@ export const COMMANDS = [
   { id: 'subTail', group: 'עיצוב של המילה האחרונה', phrases: ['מספר למטה', 'מספר תחתי'], op: ['styleTail', { clear: SUP, set: SUB }] },
   { id: 'wordBigger', group: 'עיצוב של המילה האחרונה', phrases: ['הגדל מילה'], op: ['styleScope', 'word', { size: 1 }] },
   { id: 'wordSmaller', group: 'עיצוב של המילה האחרונה', phrases: ['הקטן מילה'], op: ['styleScope', 'word', { size: -1 }] },
-  { id: 'boldWord', group: 'עיצוב של המילה האחרונה', phrases: ['הדגש מילה'], op: ['styleScope', 'word', { set: BOLD }] },
+  { id: 'boldWord', group: 'עיצוב של המילה האחרונה', phrases: ['הדגש מילה', 'הדגשת מילה'], op: ['styleScope', 'word', { set: BOLD }] },
   { id: 'underlineWord', group: 'עיצוב של המילה האחרונה', phrases: ['קו מתחת למילה'], op: ['styleScope', 'word', { set: UNDERLINE }] },
   ...COLORS.map(([k, he, n]) => (
     { id: `word${k}`, group: 'עיצוב של המילה האחרונה', phrases: [`מילה ב${he}`], edge: true, op: ['styleScope', 'word', color(n)] })),
@@ -52,8 +55,10 @@ export const COMMANDS = [
 
   ...[[2, ['שתי', 'שני']], [3, ['שלוש', 'שלושה']], [4, ['ארבע', 'ארבעה']], [5, ['חמש', 'חמישה']], [6, ['שש', 'שישה']]].map(([n, he]) => (
     { id: `table${n}`, group: 'טבלה', phrases: count(n, he), op: ['startTable', n] })),
-  { id: 'cellNext', group: 'טבלה', phrases: ['התא הבא', 'תא הבא', 'עמודה הבאה'], heard: ['תאבה', 'אתה הבא'], op: ['nextCell'] },
-  { id: 'cellPrev', group: 'טבלה', phrases: ['התא הקודם', 'תא קודם', 'עמודה קודמת'], op: ['prevCell'] },
+  { id: 'cellNext', group: 'טבלה', phrases: ['עבור תא', 'תעבור תא', 'עבור לתא הבא', 'התא הבא', 'תא הבא', 'עמודה הבאה'],
+    heardAny: ['תאבה', 'התאבה', 'התא הבאה', 'אתה הבא', 'עבור תה', 'עבור טא'], heard: ['התאווה', 'תאווה', 'אתה בא', 'התעבה'], op: ['nextCell'] },
+  { id: 'cellPrev', group: 'טבלה', phrases: ['חזור תא', 'תחזור תא', 'חזור לתא הקודם', 'התא הקודם', 'תא קודם', 'עמודה קודמת'],
+    heardAny: ['חזור תה', 'חזור טא', 'אתה הקודם'], op: ['prevCell'] },
   { id: 'columnAdd', group: 'טבלה', phrases: ['הוסף עמודה', 'הוספת עמודה', 'תוסיף עמודה', 'עוד עמודה', 'עמודה חדשה'],
     heard: ['הוסף המודע', 'הוסף המודה', 'הוסף המודעה', 'אוסף המודע', 'אוסף המודה', 'אוסף המודעה', 'אוסף עמודה', 'אוסף העמודה', 'הוסף העמודה'], op: ['addColumn'] },
   { id: 'rowAdd', group: 'טבלה', phrases: ['הוסף שורה', 'הוספת שורה', 'תוסיף שורה', 'עוד שורה'], heard: ['אוסף שורה'], op: ['addRow'] },

@@ -5,6 +5,7 @@ export function normalize(text) {
     .replace(/[\u05BE\-\u2010-\u2015/]/g, ' ')          // מקף ומקף עברי מפרידים מילים
     .replace(/[\u0591-\u05C7]/g, '')                     // ניקוד וטעמים
     .replace(/["'\u05F3\u05F4\u2018-\u201F`]/g, '')      // גרש וגרשיים נעלמים בתוך מילה
+    .replace(/[ךםןףץ]/g, (c) => 'כמנפצ'['ךםןףץ'.indexOf(c)]) // Chrome כותב לפעמים "סופ תרשים"
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()

@@ -433,6 +433,17 @@ test('tables and diagrams: grid, caret in every cell, typing, copy, PDF', async 
   clean();
 });
 
+test('full flow of a new version: loads by itself when off, only announces while listening', async () => {
+  let v = 'a'; await page.route('**/version', (r) => r.fulfill({ body: v })); await page.reload(); await start(); await say('עגבנייה', 'נשמר');
+  await page.evaluate(() => { window.sameLoad = true; }); v = 'b';
+  const show = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await show(); await page.waitForFunction(() => document.body.innerText.includes('יש גרסה חדשה')); assert.equal(await page.evaluate(() => window.sameLoad), true);
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'כיבוי האזנה').click());
+  await Promise.all([page.waitForEvent('load'), show()]);
+  await page.waitForFunction(() => document.querySelector('.line')?.textContent === 'נשמר'); assert.equal(await page.evaluate(() => window.sameLoad), undefined);
+  await page.unroute('**/version'); assert.match(await page.evaluate(() => fetch('/version').then((r) => r.text())), /^\d{8}-\d{6}$/);
+});
+
 test('quick fix: select, correct, remembered next time; or only here', async () => {
   await start(); await say('עגבנייה', 'תפקיד הנפרון בכליה');
   assert.equal(await page.isVisible('#fix'), false);

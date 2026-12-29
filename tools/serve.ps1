@@ -70,6 +70,11 @@ while ($idle -lt 600) {                       # עשר דקות בלי לוח פ
     if ($path -eq '/ping') {
       $bytes = [Text.Encoding]::ASCII.GetBytes('kol-board')
       $res.ContentType = 'text/plain'
+    } elseif ($path -eq '/version') {
+      # משתנה בכל פעם שאחד מקובצי הלוח מתעדכן
+      $latest = Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+      $bytes = [Text.Encoding]::ASCII.GetBytes($latest.LastWriteTimeUtc.ToString('yyyyMMdd-HHmmss'))
+      $res.ContentType = 'text/plain'
     } elseif ($path.StartsWith('/data/')) {
       # רק הלוח עצמו רשאי לקרוא ולכתוב: אתר אחר אינו יכול לשלוח את הכותרת הזו
       $req = $ctx.Request
