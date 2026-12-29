@@ -27,7 +27,7 @@ export function createImageTools({ scroller, page, tools, doc, act, focus }) {
     const { offsetWidth: w, offsetHeight: h } = tools;
     tools.style.left = `${Math.max(b.left + 8, Math.min(r.right - w, b.right - w - 8))}px`;
     const above = r.top - h - 8;
-    tools.style.top = `${above >= b.top + 4 ? above : r.bottom + 8 + h <= b.bottom ? r.bottom + 8 : b.top + 8}px`;
+    tools.style.top = `${above >= b.top + 4 ? above : r.bottom + 20 + h <= b.bottom ? r.bottom + 20 : b.top + 8}px`;
   }
   const pick = (next) => { id = next; sync(); };
 
