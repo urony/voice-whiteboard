@@ -34,7 +34,7 @@
   <main class="board" id="board"></main>
 
   <aside class="panel" id="panel-tools" aria-label="ארגז פקודות" hidden>
-    <p class="note">כל כפתור הוא גם פקודה קולית. אפשר לומר אותה תוך כדי ההכתבה, בלי לעצור. "צבע", "מילה באדום", "שורה באדום", "קו תחתון" ו"נקודה" פועלות רק בתחילת המשפט או בסופו, או אחרי המילה "פקודה". מילים שמסמנים בעכבר מתעצבות מיד.</p>
+    <p class="note">כל כפתור הוא גם פקודה קולית. אפשר לומר אותה תוך כדי ההכתבה, בלי לעצור. "צבע", "מילה באדום", "שורה באדום" ו"נקודה" פועלות רק בתחילת המשפט או בסופו, או אחרי המילה "פקודה". מילים שמסמנים בעכבר מתעצבות מיד.</p>
     <div id="tools"></div>
   </aside>
 
@@ -65,10 +65,6 @@
       <button type="button" id="sizeUp">גדול יותר</button>
       <select id="font" aria-label="פונט"></select>
     </div>
-    <h2>מילון: מה זוהה, ומה ייכתב</h2>
-    <p class="note">כשהלוח שומע מונח לא נכון, רושמים כאן בדיוק מה הוא כתב ומה צריך להופיע.</p>
-    <div id="dictionary"></div>
-    <button type="button" id="dictAdd">הוספת מילה למילון</button>
     <h2>מילות הפעלה</h2>
     <p class="note">אפשר לרשום כמה צורות, עם פסיק ביניהן.</p>
     <div id="keywords"></div>
@@ -78,6 +74,11 @@
       <button type="button" id="resetSettings">חזרה להגדרות המקוריות</button>
       <button type="button" data-panel="log">יומן בדיקה</button>
     </div>
+    <details id="dictBox"><summary>מילון (<span id="dictCount">0</span>)</summary>
+      <p class="note">כשהלוח שומע מונח לא נכון, רושמים כאן בדיוק מה הוא כתב, ולידו מה צריך להופיע.</p>
+      <button type="button" id="dictAdd">הוספת מילה למילון</button>
+      <div id="dictionary"></div>
+    </details>
   </aside>
 
   <aside class="panel" id="panel-log" aria-label="יומן בדיקה" hidden>
@@ -127,6 +128,11 @@
 </footer>
 
 <div id="print" aria-hidden="true"></div>
+<dialog id="moved" class="moved">
+  <h1>הלוח פתוח עכשיו בחלון אחר</h1>
+  <p>הכול נשמר. אפשר לסגור את החלון הזה.</p>
+  <button type="button" id="takeBack">להמשיך כאן במקום</button>
+</dialog>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

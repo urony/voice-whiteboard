@@ -7,6 +7,7 @@ const EVENTS = {
   open: 'פתיחה', close: 'סגירה', write: 'נכתב', command: 'פקודה', standby: 'דיבור בהמתנה',
   fault: 'תקלה', retry: 'ניסיון חיבור נכשל', recovered: 'התאוששות',
   'session-start': 'חידוש האזנה', 'service-error': 'הודעת שגיאה מ-Chrome', recycle: 'אתחול האזנה תקועה',
+  refresh: 'חידוש יזום לפני מגבלת 5 הדקות', held: 'פקודה בלי הקידומת, לא בוצעה ולא נכתבה', 'moved': 'הלוח עבר לחלון אחר',
   'lost-interim': 'טקסט זמני שאבד', device: 'מיקרופון', visibility: 'לשונית',
   'test-start': 'תחילת בדיקה', 'test-mode': 'רישום דיבור בהמתנה', prefix: 'ממתין להמשך הפקודה',
 };

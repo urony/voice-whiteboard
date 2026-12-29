@@ -59,6 +59,7 @@ async function newPage() {
         this.active = true;
         setTimeout(() => {
           if (!this.active) return;
+          this.t0 = performance.now();
           this.onstart?.();
           if (window.failStart) this.fail(window.failStart);
         }, 5);
@@ -170,6 +171,7 @@ test('network fault: indication, one sound, growing delays, returns to standby',
   await until('fault');
   await shot('4-fault');
   await page.waitForFunction(() => window.recs.length >= 3, null, { timeout: 8000 });
+  await page.waitForTimeout(500);
   await page.evaluate(() => { window.failStart = null; });
   await until('standby', 15000);
   await say('לא להיכתב');
@@ -181,6 +183,27 @@ test('network fault: indication, one sound, growing delays, returns to standby',
   assert.equal(l.filter((e) => e.type === 'fault').length, 1);
   assert.ok(l.filter((e) => e.type === 'retry').length >= 1);
   clean();
+});
+
+test('five minute limit of Chrome: renewed in a quiet moment, never a fault', async () => {
+  await page.clock.install();
+  await page.goto(URL_); // כדי שגם הבודק הפנימי ירוץ לפי השעון המדומה
+  await page.click('#power');
+  const run = async (sec) => { for (let i = 0; i < sec; i += 5) { await page.clock.runFor(5000); if (i % 50 === 0) await say('מילה'); } };
+  await page.clock.runFor(200); await page.waitForFunction(() => window.recs.length === 1); await page.clock.runFor(200);
+  await say('עגבנייה');
+  await run(290);
+  assert.equal(await page.evaluate(() => window.recs.length), 2);
+  assert.equal(await state(), 'writing');
+  await run(100);
+  const age = () => page.evaluate(() => performance.now() - window.rec().t0);
+  // מדבר בלי הפסקה, אין רגע שקט, ו-Chrome מנתק
+  while (await age() < 275000) { await page.evaluate(() => window.rec().emit('מדבר בלי הפסקה', false)); await page.clock.runFor(5000); }
+  assert.equal(await page.evaluate(() => window.recs.length), 2);
+  await page.evaluate(() => window.rec().fail('network'));
+  await page.clock.runFor(500);
+  assert.equal(await state(), 'writing');
+  assert.equal(await page.evaluate(() => window.beeps.filter((f) => f === 196).length), 0);
 });
 
 test('retries stop after the limit, and return of network revives', async () => {
@@ -204,7 +227,7 @@ test('offline event faults at once and online recovers', async () => {
   await ctx.setOffline(true);
   await until('fault', 2000);
   await ctx.setOffline(false);
-  await until('standby', 8000);
+  await until('writing', 8000); // תקלה קצרה: הכתיבה ממשיכה
 });
 
 test('blocked microphone: clear message, no retry loop', async () => {
@@ -385,9 +408,9 @@ test('live strip marks understood commands before they run; missing prefix expla
   assert.deepEqual(await board(), ['']);
   await shot('11-live');
   await say('הדם זורם אל הלב שורה חדשה', 'מחק שורה');
-  assert.deepEqual(await board(), ['הדם זורם אל הלב', 'מחק שורה']);
+  assert.deepEqual(await board(), ['הדם זורם אל הלב', '']);
   assert.match(await page.textContent('#modeHint'), /פקודה מחק שורה/);
-  await say('פקודה בטל', 'הדגש', 'שורה');
+  await say('הדגש', 'שורה');
   assert.deepEqual(await board(), ['הדם זורם אל הלב', '']);
   clean();
 });
@@ -473,13 +496,31 @@ test('server gone: keeps working in the browser and saves to the folder when it 
   assert.deepEqual(readdirSync(DATA).filter((f) => f.endsWith('.tmp')), []);
 });
 
+test('one window only: a new window saves the old one and takes over', async () => {
+  const old = page; const seen = errors;
+  await start(); await say('עגבנייה', 'נכתב ממש עכשיו');
+  page = await newPage(); await page.goto(URL_);
+  await page.waitForSelector('#startList button');
+  await until('off');
+  if (!old.isClosed()) {
+    await old.waitForSelector('#moved[open]').catch(() => {});
+    if (!old.isClosed()) assert.equal(await old.evaluate(() => document.body.dataset.state), 'off');
+  }
+  await page.waitForFunction(() => document.querySelector('#startList button')); await page.click('#start:not([hidden]) #startList button').catch(async () => { await page.click('.actions [data-panel=lessons]'); await page.click('#lessonList .open'); });
+  assert.deepEqual(await board(), ['נכתב ממש עכשיו']);
+  assert.deepEqual(seen, []); clean();
+});
+
 test('settings: change a word, reject duplicates, dictionary', async () => {
   await page.click('.actions [data-panel=settings]');
   await page.fill('#word-open', 'מלפפון'); await page.press('#word-open', 'Tab');
-  await page.click('#dictAdd');
-  await page.fill('.pair:last-child input:nth-child(1)', 'נפרון'); await page.fill('.pair:last-child input:nth-child(2)', 'Nephron'); await page.press('.pair:last-child input:nth-child(2)', 'Tab');
-  await shot('9-settings');
-  await page.click('#panel-settings summary'); await page.fill('#phrase-bold', 'טאב'); await page.press('#phrase-bold', 'Tab');
+  assert.equal(await page.isVisible('#dictionary'), false); await shot('9-settings');
+  await page.click('#dictBox summary');
+  for (let i = 0; i < 30; i++) { await page.click('#dictAdd'); await page.fill('.pair:first-child input:nth-child(1)', i ? `מונח ${i}` : 'נפרון'); await page.fill('.pair:first-child input:nth-child(2)', i ? `T${i}` : 'Nephron'); await page.press('.pair:first-child input:nth-child(2)', 'Tab'); }
+  assert.equal(await page.textContent('#dictCount'), '33');
+  assert.ok(await page.evaluate(() => document.querySelector('#dictionary').clientHeight < innerHeight * .4));
+  await shot('15-dictionary');
+  await page.click('#panel-settings details:not(#dictBox) summary'); await page.fill('#phrase-bold', 'טאב'); await page.press('#phrase-bold', 'Tab');
   assert.match(await page.textContent('#problems'), /רשום פעמיים/);
   await start(); await say('עגבנייה'); assert.equal(await state(), 'standby');
   await say('מלפפון', 'בולד', 'ה נפרון. 110 מיליגרם לדציליטר');

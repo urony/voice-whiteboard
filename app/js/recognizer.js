@@ -3,6 +3,10 @@
 
 export const RETRY_MS = [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
 const HARD = new Set(['network', 'audio-capture', 'not-allowed', 'service-not-allowed', 'language-not-supported']);
+// Chrome מנתק כל האזנה אחרי חמש דקות בדיוק, עם שגיאת "network". מחדשים לפני כן, ברגע של שקט.
+const REFRESH_MS = 240000;
+const REFRESH_LATEST_MS = 285000;
+const CHROME_LIMIT_MS = 270000;
 const NO_RETRY = new Set(['not-allowed', 'service-not-allowed', 'language-not-supported', 'unsupported']);
 
 export function createRecognizer({
@@ -19,6 +23,7 @@ export function createRecognizer({
   let lastEndAt = 0;
   let lastEventAt = 0;
   let voicedMs = 0;
+  let lastVoiceAt = 0;
   let seq = 0;
 
   const touch = () => { lastEventAt = performance.now(); voicedMs = 0; };
@@ -83,14 +88,17 @@ export function createRecognizer({
         onInterim('');
         onInfo('lost-interim', { text: s.pending });
       }
-      if (HARD.has(s.error)) { fault(s.error); return; }
       const duration = s.startedAt ? performance.now() - s.startedAt : 0;
+      const limit = s.error === 'network' && duration > CHROME_LIMIT_MS && navigator.onLine;
+      if (HARD.has(s.error) && !limit) { fault(s.error); return; }
       const quick = !s.gotResult && duration < 1000;
       quickEnds = quick ? quickEnds + 1 : 0;
       if (quickEnds >= 5) { quickEnds = 0; fault('unstable'); return; }
       lastEndAt = performance.now();
       schedule(quick ? 500 : 50);
     };
+
+    s.finish = finish;
 
     const rec = new Recognition();
     s.rec = rec;
@@ -164,6 +172,16 @@ export function createRecognizer({
   // האזנה "תקועה": הקול נקלט במד אבל Chrome אינו מדווח דבר, או שקט מוחלט מצד השירות.
   setInterval(() => {
     if (!session?.startedAt) return;
+    const s = session;
+    const age = performance.now() - s.startedAt;
+    const quiet = !s.pending && performance.now() - lastVoiceAt > 700;
+    if (!s.refreshing && !faulted && ((age > REFRESH_MS && quiet) || age > REFRESH_LATEST_MS)) {
+      s.refreshing = true;
+      onInfo('refresh', {});
+      s.errorTimer = setTimeout(s.finish, 2000);
+      try { s.rec.stop(); } catch { s.finish(); } // stop מוסר קודם את מה שכבר נשמע
+      return;
+    }
     if (voicedMs > 12000) { touch(); recycle('voice-without-results'); }
     else if (performance.now() - lastEventAt > 120000) { touch(); recycle('silent-service'); }
   }, 1000);
@@ -196,6 +214,6 @@ export function createRecognizer({
       schedule(200);
     },
     recycle,
-    voice(ms) { voicedMs += ms; },
+    voice(ms) { voicedMs += ms; lastVoiceAt = performance.now(); },
   };
 }

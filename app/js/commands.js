@@ -13,8 +13,8 @@ export const COMMANDS = [
 
   { id: 'bold', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בולד', 'bold', 'כתב מודגש', 'עם הדגשה'], op: ['style', { set: BOLD }] },
   { id: 'boldOff', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בלי בולד', 'בלי bold', 'בלי הדגשה'], op: ['style', { clear: BOLD }] },
-  { id: 'underline', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['קו תחתון', 'אנדרליין', 'underline'], edge: ['קו תחתון'], op: ['style', { set: UNDERLINE }] },
-  { id: 'underlineOff', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בלי קו תחתון', 'בלי אנדרליין', 'בלי underline'], op: ['style', { clear: UNDERLINE }] },
+  { id: 'underline', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['קו תחתון', 'כתב תחתון', 'עם קו תחתון', 'שים קו תחתון', 'אנדרליין', 'underline'], op: ['style', { set: UNDERLINE }] },
+  { id: 'underlineOff', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['בלי קו תחתון', 'בלי כתב תחתון', 'בלי אנדרליין', 'בלי underline'], op: ['style', { clear: UNDERLINE }] },
   ...COLORS.map(([k, he, n]) => (
     { id: `color${k}`, group: 'עיצוב של מה שייכתב מעכשיו', phrases: [`צבע ${he}`], edge: true, op: ['style', color(n)] })),
   { id: 'plain', group: 'עיצוב של מה שייכתב מעכשיו', phrases: ['כתב רגיל'], op: ['style', { clear: BOLD | UNDERLINE | COLOR | SIZE }] },
@@ -42,7 +42,7 @@ export const COMMANDS = [
 
   ...[['period', ['נקודה', 'שים נקודה'], '.', ['נקודה']], ['comma', ['פסיק', 'שים פסיק'], ','],
     ['colon', ['נקודתיים', 'שים נקודתיים'], ':'], ['question', ['סימן שאלה', 'שים סימן שאלה'], '?', ['סימן שאלה']],
-    ['exclamation', ['סימן קריאה', 'שים סימן קריאה'], '!'], ['dash', ['שים מקף'], '-'], ['arrow', ['שים חץ'], '←'],
+    ['exclamation', ['סימן קריאה', 'שים סימן קריאה'], '!'], ['dash', ['מקף', 'שים מקף'], '-'], ['arrow', ['חץ', 'שים חץ'], '←'],
     ['openParen', ['פתח סוגריים'], '('], ['closeParen', ['סגור סוגריים'], ')'],
   ].map(([id, phrases, symbol, edge]) => ({ id, group: 'סימנים', phrases, edge, op: ['symbol', symbol] })),
 

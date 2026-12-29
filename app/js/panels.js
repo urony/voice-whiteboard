@@ -69,6 +69,8 @@ export function createSettingsPanel({ get, change }) {
     return row;
   };
 
+  const countDictionary = () => { $('dictCount').textContent = get().dictionary.length; };
+
   function collect() {
     const next = structuredClone(get());
     for (const [key] of KEYWORDS) next[key] = splitList($(`word-${key}`).value);
@@ -80,13 +82,14 @@ export function createSettingsPanel({ get, change }) {
     $('problems').hidden = !problems.length;
     $('problems').replaceChildren(...problems.map((p) => el('li', { textContent: p })));
     $('settingsState').textContent = problems.length ? 'השינוי לא נשמר. צריך לתקן:' : 'נשמר.';
-    if (!problems.length) change(next);
+    if (!problems.length) { change(next); countDictionary(); }
   }
 
   function render() {
     const s = get();
     $('font').replaceChildren(...Object.entries(FONTS).map(([id, [name]]) => el('option', { value: id, textContent: name, selected: id === s.font })));
     $('dictionary').replaceChildren(...s.dictionary.map(pair));
+    countDictionary();
     $('keywords').replaceChildren(...KEYWORDS.map(([key, label]) => field(`word-${key}`, label, s[key])));
     $('phrases').replaceChildren(...[...groups()].flatMap(([name, list]) => [
       el('h2', { textContent: name }),
@@ -97,7 +100,7 @@ export function createSettingsPanel({ get, change }) {
   }
 
   for (const id of ['dictionary', 'keywords', 'phrases']) $(id).addEventListener('change', collect);
-  $('dictAdd').onclick = () => { $('dictionary').append(pair()); $('dictionary').lastChild.children[0].focus(); };
+  $('dictAdd').onclick = () => { $('dictionary').prepend(pair()); $('dictionary').scrollTop = 0; $('dictionary').firstChild.children[0].focus(); };
   $('font').onchange = (e) => change({ ...get(), font: e.target.value });
   $('resetSettings').onclick = () => {
     if (!confirm('להחזיר את כל המילים והפקודות למקור? המילון והשיעורים יישארו.')) return;

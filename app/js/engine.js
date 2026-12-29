@@ -10,7 +10,9 @@ export function createEngine({ config: initial, execute, write, mark = () => nul
   let config;
   let entries;
   let state = 'off'; // off | standby | writing | fault
+  let resume = false;   // הכתיבה הייתה פתוחה כשהתחילה התקלה
   let pending = null;   // "פקודה" נאמרה ומחכים להמשך
+  let held = null;      // פקודה מוחקת שנאמרה בלי "פקודה": לא נכתבת, ומחכה לאישור
   let last = null;      // הקטע האחרון שנכתב, למקרה שהוא חצי פקודה
 
   const split = (p) => normalize(p).split(' ').filter(Boolean);
@@ -81,9 +83,20 @@ export function createEngine({ config: initial, execute, write, mark = () => nul
     const waiting = pending && now() - pending.at < PREFIX_WAIT_MS ? pending : null;
     const owed = pending?.word ?? ''; // "פקודה" שהייתה בסוף משפט, ולא הגיעה אחריה פקודה
     pending = null;
+    const asked = held && now() - held.at < PREFIX_WAIT_MS ? held : null;
+    held = null;
 
     let parts = parse(text, Boolean(waiting));
     const plain = parts.length === 1 && parts[0].kind === 'text';
+
+    // הסדר ההפוך: "בטל פקודה", או "מחק מילה" ואחריה "פקודה"
+    const bare = entries.find((e) => e.needsPrefix && parts[0].kind !== 'prefix' && split(parts[0].text).join(' ') === e.target.join(' '));
+    if (parts.length === 1 && parts[0].kind === 'prefix' && asked) parts = [{ kind: 'command', id: asked.id, text: `${asked.text} ${text}` }];
+    else if (bare && parts.length === 2 && parts[1].kind === 'prefix') parts = [{ kind: 'command', id: bare.id, text }];
+    else if (bare && plain && !owed) {
+      held = { id: bare.id, text, at: now() };
+      return [{ action: 'held', id: bare.id, text }];
+    }
 
     if (plain && before && now() - before.at < JOIN_WAIT_MS) {
       const joined = single(parse(`${before.text} ${text}`));
@@ -103,14 +116,13 @@ export function createEngine({ config: initial, execute, write, mark = () => nul
         pending = { at: now(), word: i ? p.text : '' };
         return { action: 'prefix', text: p.text };
       }
-      const missing = entries.find((e) => e.needsPrefix && split(p.text).join(' ') === e.target.join(' '));
       const written = write(p.text);
       if (parts.length === 1 && words(text).length <= 3) last = { text, at: now(), mark: mark() };
-      return { action: 'write', heard: p.text, text: written, note: missing ? `missing-prefix:${missing.id}` : null };
+      return { action: 'write', heard: p.text, text: written };
     });
   }
 
-  function reset() { pending = null; last = null; }
+  function reset() { pending = null; held = null; last = null; }
 
   function handleFinal(text, alternatives = []) {
     if (!normalize(text)) return { action: 'ignored' };
@@ -144,8 +156,9 @@ export function createEngine({ config: initial, execute, write, mark = () => nul
     configure,
     ready() { if (state === 'off') state = 'standby'; },
     powerOff() { state = 'off'; reset(); },
-    fault() { state = 'fault'; reset(); },
-    recovered() { if (state === 'fault') state = 'standby'; },
+    fault() { if (state !== 'fault') resume = state === 'writing'; state = 'fault'; reset(); },
+    // תקלה קצרה אינה קוטעת כתיבה. אחרי תקלה ממושכת חוזרים להמתנה.
+    recovered(brief = false) { if (state === 'fault') state = brief && resume ? 'writing' : 'standby'; },
     handleFinal,
 
     // מה הלוח הבין עד כה מהתוצאה הזמנית. לתצוגה בלבד, לא מבוצע דבר.

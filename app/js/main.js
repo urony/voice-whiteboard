@@ -1,4 +1,4 @@
-import { commandById, commandName } from './commands.js';
+import { commandById } from './commands.js';
 import { FONT, createBoardDoc, parseLines } from './board-doc.js';
 import { createBoardView } from './board-view.js';
 import { createEngine } from './engine.js';
@@ -23,9 +23,7 @@ const FAULTS = {
   unstable: 'שירות הזיהוי נסגר שוב ושוב.',
   'start-failed': 'שירות הזיהוי לא נפתח.',
 };
-const MISSES = {
-  'missing-prefix': 'נאמרה בלי הקידומת ונכתבה',
-};
+const BRIEF_FAULT_MS = 8000; // תקלת רשת קצרה מזה אינה קוטעת כתיבה
 const SAVE = { pending: 'שומר', saved: 'נשמר', browser: 'נשמר בדפדפן בלבד' };
 
 /* ---------- שיעור, לוחות ושמירה ---------- */
@@ -171,6 +169,7 @@ const log = createTestLog({ onChange: () => renderLog() });
 let on = false;
 let testMode = false;    // תמיד מתחיל כבוי, גם אחרי רענון
 let faultInfo = null;
+let faultAt = 0;
 let lastVoiceAt = 0;
 let lastInterimAt = 0;
 
@@ -211,14 +210,15 @@ const recognizer = createRecognizer({
       state: 'fault',
       detail: `${info.code}${info.willRetry ? `, ניסיון נוסף בעוד ${info.delay / 1000} שניות` : ', ללא ניסיון נוסף'}`,
     });
-    if (first) sounds.play('fault');
+    if (first) { faultAt = performance.now(); sounds.play('fault'); }
     flash('');
     renderState();
   },
   onRecovered() {
-    engine.recovered();
+    engine.recovered(faultInfo?.code === 'network' && performance.now() - faultAt < BRIEF_FAULT_MS);
     faultInfo = null;
     log.add('recovered', { state: engine.state });
+    if (engine.state === 'writing') { sounds.play('open'); flash('ההאזנה חזרה, ממשיכים לכתוב', 4000); }
     renderState();
   },
   onInfo(type, data) {
@@ -262,12 +262,8 @@ function handleFinal({ text, confidence, alternatives }) {
       log.add('command', { ...base, ...alt, id: w.id, text: w.text, detail });
       return;
     }
-    const [kind, id] = (w.note ?? '').split(':');
-    const detail = [
-      MISSES[kind] && `"${commandName(id)}" ${MISSES[kind]}`,
-      w.text !== w.heard && `נשמע: ${w.heard}`,
-    ].filter(Boolean).join('. ');
-    log.add('write', { ...base, ...alt, text: w.text, detail });
+    if (w.action === 'held') { log.add('held', { ...base, ...alt, id: w.id, text: w.text }); return; }
+    log.add('write', { ...base, ...alt, text: w.text, detail: w.text !== w.heard ? `נשמע: ${w.heard}` : '' });
   };
 
   if (r.action === 'standby') {
@@ -300,7 +296,7 @@ function handleFinal({ text, confidence, alternatives }) {
     }
     const end = x.parts?.at(-1);
     if (end?.action === 'prefix') flash('איזו פקודה?', 6000);
-    else if (end?.note?.startsWith('missing-prefix')) flash(`כדי לבצע אומרים: ${spoken(settings, end.note.split(':')[1])}`, 5000);
+    else if (end?.action === 'held') flash(`לביצוע אומרים: ${spoken(settings, end.id)}`, 6000);
     else if (end?.action === 'write') flash('');
   }
 }
@@ -541,10 +537,28 @@ applySettings();
 // הפונטים נטענים מראש, וכשפונט מסיים להיטען הסמן ממוקם מחדש
 document.fonts.addEventListener('loadingdone', () => view.render({ scroll: false }));
 for (const name of ['Rubik', '"David Libre"']) for (const weight of [400, 700]) document.fonts.load(`${weight} 20px ${name}`, 'אבג').catch(() => {});
-syncNow().then(() => {
-  // רענון באמצע שיעור ממשיך מיד. פתיחה רגילה שואלת איזה שיעור.
+// רענון באמצע שיעור ממשיך מיד. פתיחה רגילה שואלת איזה שיעור.
+function offerStart() {
   if (!stored && docs.every((d) => d.isEmpty) && engine.state === 'off' && !on && living().length) $('start').hidden = false;
-});
+}
+syncNow().then(offerStart);
+
+// לוח אחד בלבד: חלון חדש שומר וסוגר את הקודם, כדי ששני חלונות לא יאזינו ויכתבו יחד
+const channel = new BroadcastChannel('kol-board');
+channel.onmessage = async ({ data }) => {
+  if (data === 'saved') { syncNow().then(offerStart); return; }
+  if (data !== 'opened') return;
+  if (on) powerOff();
+  if (saveTimer) persist();
+  log.add('moved', { state: 'off' });
+  $('moved').showModal();
+  await store.flush();
+  channel.postMessage('saved');
+  window.close(); // אם Chrome אינו מרשה, נשארת ההודעה
+};
+channel.postMessage('opened');
+$('moved').oncancel = (e) => e.preventDefault();
+$('takeBack').onclick = () => location.reload();
 
 // השרת המקומי נסגר מעצמו כשהלוח כבר אינו פתוח
 setInterval(() => fetch('/ping', { cache: 'no-store' }).catch(() => {}), 30000);

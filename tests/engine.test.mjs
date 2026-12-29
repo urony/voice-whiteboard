@@ -30,6 +30,28 @@ function setup(open = true, settings = defaults()) {
   return { doc, e, ran, clock, say: (...ts) => ts.map((t) => e.handleFinal(t)).at(-1) };
 }
 
+test('deleting command without the prefix is neither run nor written, and the prefix may follow', () => {
+  const s = setup(); s.say('כל התנך פחד');
+  assert.equal(s.say('מחק מילה').parts[0].action, 'held'); assert.deepEqual(text(s.doc), ['כל התנך פחד']);
+  s.say('פקודה'); assert.deepEqual(text(s.doc), ['כל התנך']);
+  s.say('בטל פקודה'); assert.deepEqual(text(s.doc), ['כל התנך פחד']);
+  s.say('שורה חדשה', 'המשך'); s.say('בטל'); s.clock.t += 7000; s.say('פקודה', 'מחק מילה'); assert.deepEqual(text(s.doc), ['כל התנך פחד', '']);
+  s.say('בטל', 'טקסט אחר', 'פקודה', 'חשובה'); assert.deepEqual(text(s.doc), ['כל התנך פחד', 'טקסט אחר חשובה']);
+});
+
+test('second trial: underline and arrow anywhere in speech', () => {
+  const s = setup(); s.say('קו תחתון לוחמים למדו חליל', 'כתב רגיל', 'אה פספסת כתב תחתון לא יפה', 'בלי כתב תחתון', 'גלוקוז חץ אינסולין');
+  assert.deepEqual(text(s.doc), ['לוחמים למדו חליל אה פספסת לא יפה גלוקוז ← אינסולין']);
+  const f = (w) => s.doc.lines[0].fmt[s.doc.lines[0].text.indexOf(w)] & UNDERLINE;
+  assert.deepEqual(['לוחמים', 'פספסת', 'לא יפה', 'גלוקוז'].map((w) => f(w) > 0), [true, false, true, false]);
+});
+
+test('short fault resumes writing, long fault or standby returns to standby', () => {
+  for (const [open, brief, state] of [[true, true, 'writing'], [true, false, 'standby'], [false, true, 'standby']]) {
+    const { e } = setup(open); e.fault(); e.fault(); e.recovered(brief); assert.equal(e.state, state);
+  }
+});
+
 test('off and fault ignore everything', () => {
   const { e } = setup(false);
   e.powerOff(); assert.equal(e.handleFinal('עגבנייה').action, 'ignored');
@@ -127,11 +149,11 @@ test('prefix then pause: next phrase completes it, only for a few seconds', () =
   s.clock.t += 3000; s.say('מחק שורה');
   assert.deepEqual(text(s.doc), ['']);
   s.say('פקודה'); s.clock.t += 7000; s.say('מחק שורה');
-  assert.deepEqual(text(s.doc), ['מחק שורה']);
+  assert.deepEqual(text(s.doc), ['']);
   const c = setup();
   c.say('א', 'פקודה', 'ב', 'מחק שורה');
-  assert.deepEqual(text(c.doc), ['א ב מחק שורה']);
-  c.say('פקודה', 'אבטיח', 'עגבנייה', 'מחק שורה');
+  assert.deepEqual(text(c.doc), ['א ב']);
+  c.clock.t += 7000; c.say('פקודה', 'אבטיח', 'עגבנייה', 'מחק שורה');
   assert.deepEqual(c.ran, []);
   const kept = setup(); kept.say('המוח שולח פקודה', 'אל השריר');
   assert.deepEqual(text(kept.doc), ['המוח שולח פקודה אל השריר']);
